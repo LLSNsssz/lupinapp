@@ -1,0 +1,136 @@
+:root {
+  color-scheme: light;
+  --paper: rgba(246, 239, 182, 0.98);
+  --paper-edge: rgba(120, 108, 45, 0.22);
+  --paper-fill: rgba(255, 248, 196, 0.9);
+  --ink: #231f15;
+  --ink-soft: #6c664d;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: transparent;
+  color: var(--ink);
+  font-family: "Segoe UI Variable", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+}
+
+body {
+  padding: 0;
+}
+
+.panel-shell {
+  display: grid;
+  gap: 10px;
+  min-height: 100vh;
+  padding: 10px;
+  border: 1px solid var(--paper-edge);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eyebrow {
+  margin: 0 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+#panel-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.close-button,
+.panel-content button,
+.panel-content select,
+.panel-content input {
+  font: inherit;
+}
+
+.close-button {
+  min-width: 24px;
+  min-height: 24px;
+  border: 1px solid var(--paper-edge);
+  background: var(--paper-fill);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.panel-content {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-list,
+.help-list {
+  display: grid;
+  gap: 10px;
+}
+
+.setting-row {
+  display: grid;
+  gap: 6px;
+}
+
+.setting-row label {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.setting-row select,
+.setting-row output {
+  width: 100%;
+  min-height: 28px;
+  border: 1px solid var(--paper-edge);
+  background: var(--paper-fill);
+  color: var(--ink);
+  padding: 4px 8px;
+}
+
+.setting-row output {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+}
+
+.help-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(120, 109, 36, 0.14);
+  font-size: 12px;
+}
+
+.help-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--paper-edge);
+  background: var(--paper-fill);
+  color: var(--ink);
+  font: 11px/1 "Segoe UI Variable", "Malgun Gothic", sans-serif;
+}
