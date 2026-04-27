@@ -38,9 +38,15 @@ function shouldBlockOnSiteAdapter(url: string): boolean {
 
 function shouldApplySiteAdapter(url: string): boolean {
   const value = String(url || "").toLowerCase();
+  const shouldApplyMemoCatalogAdapter = state.simplifyEnabled
+    && isSupportedNovelSite(url)
+    && !isAuthPage(url)
+    && !isReadingUrl(url);
+
   return (
     shouldBlockOnSiteAdapter(url)
     || (value.includes("novelpia.com") && !isAuthPage(url))
+    || shouldApplyMemoCatalogAdapter
   );
 }
 
@@ -53,6 +59,42 @@ function clearPendingReaderRefreshTimers(): void {
     window.clearTimeout(timerId);
   });
   pendingReaderRefreshTimers.clear();
+}
+
+function beginBlockingReaderLoading(loadToken: number): void {
+  if (loadToken !== activeReaderLoadToken) {
+    return;
+  }
+
+  readerController.setVisible(false);
+  setLoading(true);
+  setStatus("Loading page inside desktop viewer");
+  window.clearTimeout(loadingFallbackTimer);
+  loadingFallbackTimer = window.setTimeout(() => {
+    setStageNotice("Loading", "Still preparing the reading board", "The site is taking a little longer than usual.");
+  }, 3500);
+}
+
+function shouldUseBlockingLoadingForNavigation(targetUrl: string): boolean {
+  if (isReadingUrl(targetUrl)) {
+    return true;
+  }
+
+  if (!state.simplifyEnabled) {
+    return false;
+  }
+
+  return shouldApplySiteAdapter(targetUrl);
+}
+
+function scheduleReaderLoadingIndicator(loadToken: number, targetUrl: string): void {
+  window.clearTimeout(loadingFallbackTimer);
+
+  if (!shouldUseBlockingLoadingForNavigation(targetUrl)) {
+    return;
+  }
+
+  beginBlockingReaderLoading(loadToken);
 }
 
 async function captureNovelpiaTypographyPreset(): Promise<void> {
@@ -264,7 +306,7 @@ async function applySiteDomAdapter(): Promise<void> {
   }
 
   const currentUrl = readerController.getURL() || state.currentUrl;
-  const script = buildSiteDomAdapterScript(currentUrl, getGlobalReaderTypography());
+  const script = buildSiteDomAdapterScript(currentUrl, getGlobalReaderTypography(), state.simplifyEnabled);
   if (!script) {
     return;
   }
@@ -299,7 +341,7 @@ function attachReaderEvents(): void {
     }
   });
 
-  readerController.addEventListener("did-start-loading", () => {
+  readerController.addEventListener("did-start-loading", (event?: { url?: string }) => {
     activeReaderLoadToken += 1;
     preparedReaderLoadToken = -1;
     finalizedReaderLoadToken = -1;
@@ -308,13 +350,8 @@ function attachReaderEvents(): void {
     readerScrollbarCssKey = "";
     clearPendingReaderRefreshTimers();
     void setReaderReadyState(false);
-    readerController.setVisible(false);
-    setLoading(true);
-    setStatus("Loading page inside desktop viewer");
-    window.clearTimeout(loadingFallbackTimer);
-    loadingFallbackTimer = window.setTimeout(() => {
-      setStageNotice("Loading", "Still preparing the reading board", "The site is taking a little longer than usual.");
-    }, 3500);
+    const targetUrl = event?.url || readerController.getURL() || state.currentUrl;
+    scheduleReaderLoadingIndicator(activeReaderLoadToken, targetUrl);
   });
 
   readerController.addEventListener("did-stop-loading", async () => {

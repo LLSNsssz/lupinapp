@@ -635,6 +635,126 @@ function buildCatalogShellCss(url) {
     if (!shouldUseCatalogAmbientTheme(url)) {
         return "";
     }
+    const siteId = getReaderSiteId(url);
+    if (siteId === "novelpia") {
+        return `
+      :root {
+        --sticky-paper: #f6efb6;
+        --sticky-paper-strong: #f2e79e;
+        --sticky-ink: #231f15;
+        --sticky-line: rgba(120, 109, 36, 0.22);
+        --sticky-line-strong: rgba(120, 109, 36, 0.36);
+        --sticky-chip: rgba(255, 248, 196, 0.82);
+      }
+
+      html,
+      body {
+        background: var(--sticky-paper) !important;
+        color: var(--sticky-ink) !important;
+        background-image: none !important;
+      }
+
+      body,
+      #wrap,
+      #container,
+      #content,
+      .wrap,
+      .container,
+      .content,
+      [class*='wrap'],
+      [id*='wrap'],
+      [class*='container'],
+      [id*='container'],
+      [class*='content'],
+      [id*='content'] {
+        background-color: var(--sticky-paper) !important;
+        background-image: none !important;
+        color: var(--sticky-ink) !important;
+        box-shadow: none !important;
+      }
+
+      img,
+      picture,
+      figure,
+      source,
+      video,
+      iframe,
+      .pick-nv-thumb,
+      .novel-thumb,
+      .novel-img,
+      .thumb-box,
+      .thumb-item,
+      [class*='thumb-img'],
+      [class*='cover-img'],
+      [class*='poster-img'] {
+        display: none !important;
+        visibility: hidden !important;
+        background-image: none !important;
+      }
+
+      .sub-button-line {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        gap: 0 !important;
+        overflow-x: auto !important;
+        overflow-y: hidden !important;
+        white-space: nowrap !important;
+        scrollbar-width: none !important;
+      }
+
+      .sub-button-line::-webkit-scrollbar {
+        width: 0 !important;
+        height: 0 !important;
+        display: none !important;
+      }
+
+      .sub-button-line > a {
+        flex: 0 0 auto !important;
+      }
+
+      .sub-button-line.tag {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+        overflow: visible !important;
+        white-space: normal !important;
+        align-items: flex-start !important;
+      }
+
+      .sub-button-line.tag > a {
+        flex: 0 1 auto !important;
+      }
+
+      .menu-icon-box img,
+      [class*='menu-icon'] img,
+      [class*='icon-box'] img,
+      [class*='sub-icon'] img {
+        display: inline-block !important;
+        visibility: visible !important;
+        opacity: 0.92 !important;
+        filter: grayscale(1) brightness(0.28) sepia(1) saturate(220%) hue-rotate(6deg) contrast(1.08) !important;
+      }
+
+      a,
+      p,
+      span,
+      strong,
+      em,
+      small,
+      li,
+      dt,
+      dd,
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6 {
+        color: var(--sticky-ink) !important;
+        text-shadow: none !important;
+      }
+    `;
+    }
     return `
     :root {
       --sticky-paper: #f6efb6;
@@ -648,6 +768,7 @@ function buildCatalogShellCss(url) {
     html,
     body {
       background: var(--sticky-paper) !important;
+      background-color: var(--sticky-paper) !important;
       color: var(--sticky-ink) !important;
       background-image: none !important;
     }
@@ -686,6 +807,49 @@ function buildCatalogShellCss(url) {
     [class*='content'],
     [id*='content'] {
       background: var(--sticky-paper) !important;
+      background-color: var(--sticky-paper) !important;
+      background-image: none !important;
+      color: var(--sticky-ink) !important;
+      box-shadow: none !important;
+    }
+
+    a,
+    button,
+    [role='button'],
+    input,
+    select,
+    textarea,
+    label,
+    summary,
+    details,
+    [class*='box'],
+    [id*='box'],
+    [class*='panel'],
+    [id*='panel'],
+    [class*='inner'],
+    [id*='inner'],
+    [class*='body'],
+    [id*='body'],
+    header.mobile_show,
+    .header-top-wrapper,
+    .header-top,
+    .header-icon-menu,
+    .top_nav,
+    .top_nav a,
+    [style*='background-color: rgb(255, 255, 255)'],
+    [style*='background: rgb(255, 255, 255)'],
+    [style*='background-color: #fff'],
+    [style*='background-color:#fff'],
+    [style*='background: #fff'],
+    [style*='background:#fff'],
+    [style*='background-color: #ffffff'],
+    [style*='background-color:#ffffff'],
+    [style*='background: #ffffff'],
+    [style*='background:#ffffff'],
+    [style*='background-color: white'],
+    [style*='background: white'] {
+      background: var(--sticky-paper) !important;
+      background-color: var(--sticky-paper) !important;
       background-image: none !important;
       color: var(--sticky-ink) !important;
       box-shadow: none !important;
@@ -750,6 +914,21 @@ function buildCatalogShellCss(url) {
       display: none !important;
       visibility: hidden !important;
       background-image: none !important;
+    }
+
+    header.mobile_show img,
+    header.mobile_show svg,
+    .header-top img,
+    .header-top svg,
+    .logo-novelpia img,
+    .s-logo img,
+    .header-icon-menu img,
+    .top_nav img,
+    .header-mobile-search img,
+    .header-gift img {
+      display: inline-block !important;
+      visibility: visible !important;
+      opacity: 1 !important;
     }
 
     [class*='grid'],
@@ -825,6 +1004,56 @@ function buildCatalogShellCss(url) {
 
     a {
       text-decoration: none !important;
+    }
+
+    header.mobile_show,
+    header.mobile_show *,
+    .header-top-wrapper,
+    .header-top-wrapper *,
+    .header-top,
+    .header-top *,
+    .hader-logo,
+    .hader-logo *,
+    .logo-novelpia,
+    .logo-novelpia *,
+    .s-logo,
+    .s-logo *,
+    .header-mobile-search,
+    .header-gift,
+    .slogo-books,
+    .header-txt-bar,
+    .slogo-webtoon,
+    .top_nav,
+    .top_nav *,
+    .top_nav > a,
+    .top_nav a.no-select {
+      background: var(--sticky-paper) !important;
+      background-color: var(--sticky-paper) !important;
+      background-image: none !important;
+      color: var(--sticky-ink) !important;
+      box-shadow: none !important;
+      border-color: var(--sticky-line) !important;
+    }
+
+    header.mobile_show.s_inv,
+    header.mobile_show.mobile_show,
+    header.mobile_show > div,
+    header.mobile_show > div > div,
+    header.mobile_show .header-top-wrapper,
+    header.mobile_show .header-top,
+    header.mobile_show .hader-logo,
+    header.mobile_show .logo-novelpia,
+    header.mobile_show .s-logo,
+    header.mobile_show .header-icon-menu,
+    header.mobile_show .top_nav,
+    header.mobile_show .top_nav > a,
+    header.mobile_show .top_nav > a.no-select,
+    header.mobile_show .top_nav a,
+    header.mobile_show .header-mobile-search,
+    header.mobile_show .header-gift {
+      background: var(--sticky-paper) !important;
+      background-color: var(--sticky-paper) !important;
+      background-image: none !important;
     }
 
     table,
@@ -1104,7 +1333,7 @@ function buildModalSafetyCss(url) {
     }
   `;
 }
-function buildSiteDomAdapterScript(url, typography) {
+function buildSiteDomAdapterScript(url, typography, memoMode = false) {
     const siteId = getReaderSiteId(url);
     if (siteId === "novelpia" && !isAuthPage(url) && !isReadingUrl(url)) {
         return `
@@ -1113,7 +1342,11 @@ function buildSiteDomAdapterScript(url, typography) {
         const TARGET_ATTR = "data-sticky-drag-scroll";
         const READY_ATTR = "data-sticky-drag-scroll-ready";
         const CLICK_SUPPRESS_ATTR = "data-sticky-drag-click-suppress";
+        const MEMO_MODE = ${memoMode ? "true" : "false"};
+        const PAPER = "#f6efb6";
+        const LINE = "rgba(120, 109, 36, 0.22)";
         let refreshTimer = 0;
+        let paperizeTimer = 0;
 
         function ensureStyle() {
           if (document.getElementById(STYLE_ID)) {
@@ -1130,9 +1363,125 @@ function buildSiteDomAdapterScript(url, typography) {
           (document.head || document.documentElement || document.body).appendChild(style);
         }
 
+        function parseColor(value) {
+          const match = String(value || "").match(/rgba?\\(([^)]+)\\)/i);
+          if (!match) {
+            return null;
+          }
+
+          const parts = match[1].split(",").map((part) => Number.parseFloat(part.trim()));
+          if (parts.length < 3 || parts.some((part, index) => index < 3 && !Number.isFinite(part))) {
+            return null;
+          }
+
+          return {
+            r: parts[0],
+            g: parts[1],
+            b: parts[2],
+            a: Number.isFinite(parts[3]) ? parts[3] : 1
+          };
+        }
+
+        function isPaperizableSurface(value) {
+          const color = parseColor(value);
+          if (!color || color.a < 0.12) {
+            return false;
+          }
+
+          const max = Math.max(color.r, color.g, color.b);
+          const min = Math.min(color.r, color.g, color.b);
+          const average = (color.r + color.g + color.b) / 3;
+          return average >= 40 || max - min >= 10;
+        }
+
+        function isPaperizableLightText(value) {
+          const color = parseColor(value);
+          return Boolean(
+            color
+            && color.a >= 0.84
+            && color.r >= 232
+            && color.g >= 232
+            && color.b >= 232
+          );
+        }
+
+        function paperizeNode(node) {
+          if (!MEMO_MODE || !(node instanceof HTMLElement)) {
+            return;
+          }
+
+          if (["IMG", "SVG", "PATH", "PICTURE", "SOURCE", "VIDEO", "IFRAME", "CANVAS"].includes(node.tagName)) {
+            return;
+          }
+
+          const style = window.getComputedStyle(node);
+          if (style.display === "none" || style.visibility === "hidden") {
+            return;
+          }
+
+          const hasColoredBackground = isPaperizableSurface(style.backgroundColor);
+          const hasVisibleBorder = isPaperizableSurface(style.borderTopColor)
+            || isPaperizableSurface(style.borderRightColor)
+            || isPaperizableSurface(style.borderBottomColor)
+            || isPaperizableSurface(style.borderLeftColor);
+          const hasShadow = style.boxShadow && style.boxShadow !== "none";
+          const hasLightText = isPaperizableLightText(style.color);
+
+          if (!hasColoredBackground && !hasVisibleBorder && !hasLightText && !hasShadow) {
+            return;
+          }
+
+          if (hasColoredBackground) {
+            node.style.setProperty("background", PAPER, "important");
+            node.style.setProperty("background-color", PAPER, "important");
+            node.style.setProperty("background-image", "none", "important");
+          }
+
+          if (hasVisibleBorder || hasColoredBackground || hasShadow) {
+            node.style.setProperty("border-color", LINE, "important");
+            node.style.setProperty("box-shadow", "none", "important");
+          }
+
+          if (hasLightText) {
+            node.style.setProperty("color", "#231f15", "important");
+          }
+
+          node.dataset.stickyPaperized = "1";
+        }
+
+        function sweepWhiteSurfaces() {
+          if (!MEMO_MODE || !document.body) {
+            return;
+          }
+
+          [document.documentElement, document.body].forEach((node) => {
+            paperizeNode(node);
+          });
+
+          document.body.querySelectorAll("*").forEach((node) => {
+            paperizeNode(node);
+          });
+        }
+
+        function schedulePaperizeSweep() {
+          if (!MEMO_MODE || paperizeTimer) {
+            return;
+          }
+
+          paperizeTimer = window.setTimeout(() => {
+            paperizeTimer = 0;
+            sweepWhiteSurfaces();
+          }, 90);
+        }
+
         function isInteractiveTarget(node) {
           return node instanceof Element
             && Boolean(node.closest("a, button, input, textarea, select, label, summary, [role='button'], [contenteditable='true']"));
+        }
+
+        function allowInteractiveDrag(container) {
+          return container instanceof HTMLElement
+            && container.matches(".sub-button-line:not(.tag)");
         }
 
         function looksHorizontallyScrollable(node) {
@@ -1154,16 +1503,17 @@ function buildSiteDomAdapterScript(url, typography) {
             || style.display.includes("grid")
             || style.scrollSnapType.includes("x");
           const childCount = node.children.length;
+          const forcedCandidate = node.matches(".sub-button-line:not(.tag)");
 
-          if (!hasHorizontalOverflow || !wideEnough || !reasonableHeight) {
+          if ((!hasHorizontalOverflow && !(forcedCandidate && node.scrollWidth - node.clientWidth > 8)) || !wideEnough || !reasonableHeight) {
             return false;
           }
 
-          if (!(overflowX === "auto" || overflowX === "scroll" || overflowX === "hidden" || overflowX === "overlay")) {
+          if (!forcedCandidate && !(overflowX === "auto" || overflowX === "scroll" || overflowX === "hidden" || overflowX === "overlay")) {
             return false;
           }
 
-          if (!horizontalLayout && childCount < 2) {
+          if (!forcedCandidate && !horizontalLayout && childCount < 2) {
             return false;
           }
 
@@ -1201,7 +1551,11 @@ function buildSiteDomAdapterScript(url, typography) {
           }
 
           node.addEventListener("pointerdown", (event) => {
-            if (event.button !== 0 || isInteractiveTarget(event.target)) {
+            if (event.button !== 0) {
+              return;
+            }
+
+            if (isInteractiveTarget(event.target) && !allowInteractiveDrag(node)) {
               return;
             }
 
@@ -1286,6 +1640,7 @@ function buildSiteDomAdapterScript(url, typography) {
 
         function refreshTargets() {
           ensureStyle();
+          sweepWhiteSurfaces();
 
           document.querySelectorAll("div, section, article, ul, ol, nav, main").forEach((node) => {
             if (looksHorizontallyScrollable(node)) {
@@ -1310,6 +1665,7 @@ function buildSiteDomAdapterScript(url, typography) {
         if (!window.__stickyNovelpiaDragScrollObserver) {
           const observer = new MutationObserver(() => {
             scheduleRefresh();
+            schedulePaperizeSweep();
           });
 
           observer.observe(document.documentElement || document.body, {
@@ -1656,6 +2012,151 @@ function buildSiteDomAdapterScript(url, typography) {
             refreshTimer = 0;
           }
         }, 3200);
+
+        return true;
+      })();
+    `;
+    }
+    if (memoMode && siteId && !isAuthPage(url) && !isReadingUrl(url)) {
+        return `
+      (() => {
+        const PAPER = "#f6efb6";
+        const LINE = "rgba(120, 109, 36, 0.22)";
+        let sweepTimer = 0;
+
+        function parseColor(value) {
+          const match = String(value || "").match(/rgba?\\(([^)]+)\\)/i);
+          if (!match) {
+            return null;
+          }
+
+          const parts = match[1].split(",").map((part) => Number.parseFloat(part.trim()));
+          if (parts.length < 3 || parts.some((part, index) => index < 3 && !Number.isFinite(part))) {
+            return null;
+          }
+
+          return {
+            r: parts[0],
+            g: parts[1],
+            b: parts[2],
+            a: Number.isFinite(parts[3]) ? parts[3] : 1
+          };
+        }
+
+        function isPaperizableSurface(value) {
+          const color = parseColor(value);
+          if (!color || color.a < 0.12) {
+            return false;
+          }
+
+          const max = Math.max(color.r, color.g, color.b);
+          const min = Math.min(color.r, color.g, color.b);
+          const average = (color.r + color.g + color.b) / 3;
+          return average >= 40 || max - min >= 10;
+        }
+
+        function isPaperizableLightText(value) {
+          const color = parseColor(value);
+          return Boolean(
+            color
+            && color.a >= 0.84
+            && color.r >= 232
+            && color.g >= 232
+            && color.b >= 232
+          );
+        }
+
+        function paperizeNode(node) {
+          if (!(node instanceof HTMLElement)) {
+            return;
+          }
+
+          if (["IMG", "SVG", "PATH", "PICTURE", "SOURCE", "VIDEO", "IFRAME", "CANVAS"].includes(node.tagName)) {
+            return;
+          }
+
+          const style = window.getComputedStyle(node);
+          if (style.display === "none" || style.visibility === "hidden") {
+            return;
+          }
+
+          const hasColoredBackground = isPaperizableSurface(style.backgroundColor);
+          const hasVisibleBorder = isPaperizableSurface(style.borderTopColor)
+            || isPaperizableSurface(style.borderRightColor)
+            || isPaperizableSurface(style.borderBottomColor)
+            || isPaperizableSurface(style.borderLeftColor);
+          const hasShadow = style.boxShadow && style.boxShadow !== "none";
+          const hasLightText = isPaperizableLightText(style.color);
+
+          if (!hasColoredBackground && !hasVisibleBorder && !hasLightText && !hasShadow) {
+            return;
+          }
+
+          if (hasColoredBackground) {
+            node.style.setProperty("background", PAPER, "important");
+            node.style.setProperty("background-color", PAPER, "important");
+            node.style.setProperty("background-image", "none", "important");
+          }
+
+          if (hasVisibleBorder || hasColoredBackground || hasShadow) {
+            node.style.setProperty("border-color", LINE, "important");
+            node.style.setProperty("box-shadow", "none", "important");
+          }
+
+          if (hasLightText) {
+            node.style.setProperty("color", "#231f15", "important");
+          }
+
+          node.dataset.stickyPaperized = "1";
+        }
+
+        function sweepWhiteSurfaces() {
+          if (!document.body) {
+            return;
+          }
+
+          [document.documentElement, document.body].forEach((node) => {
+            paperizeNode(node);
+          });
+
+          document.body.querySelectorAll("*").forEach((node) => {
+            paperizeNode(node);
+          });
+        }
+
+        function scheduleSweep() {
+          if (sweepTimer) {
+            return;
+          }
+
+          sweepTimer = window.setTimeout(() => {
+            sweepTimer = 0;
+            sweepWhiteSurfaces();
+          }, 90);
+        }
+
+        sweepWhiteSurfaces();
+
+        const observer = new MutationObserver(() => {
+          scheduleSweep();
+        });
+
+        if (document.body) {
+          observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["style", "class"]
+          });
+        }
+
+        window.setTimeout(() => {
+          observer.disconnect();
+          if (sweepTimer) {
+            window.clearTimeout(sweepTimer);
+            sweepTimer = 0;
+          }
+        }, 12000);
 
         return true;
       })();
