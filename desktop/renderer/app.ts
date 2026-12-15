@@ -122,6 +122,7 @@ function initialize(): void {
   hydrateShortcutCommands();
   hydrateOverlayPanelBridge();
   initializeStealth();
+  initializeReadingHandoff();
   queueInitialNavigation();
   void hydrateStartupStatus();
   scheduleRendererReadyReport();

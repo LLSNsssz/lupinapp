@@ -15,7 +15,8 @@ export type ShortcutCommand =
   | { type: "toggle-disguise" }
   | { type: "toggle-ticker" }
   | { type: "toggle-camouflage" }
-  | { type: "cycle-auto-hide" };
+  | { type: "cycle-auto-hide" }
+  | { type: "toggle-reading-handoff" };
 
 export type StealthAutoHide = "off" | "cover" | "fold";
 export type StealthDisguiseSkin = "sheet" | "notepad" | "code" | "mail";
@@ -45,6 +46,17 @@ export interface StealthStatePayload {
   palette: StealthPalette | null;
   covered: boolean;
   autoFolded: boolean;
+}
+
+// Where the reader was in one episode, keyed by the episode URL.
+export interface ReadingPositionRecord {
+  url: string;
+  title: string;
+  episode: string;
+  percent: number;
+  quote: string;
+  updatedAt: number;
+  restored?: boolean;
 }
 
 export interface StealthDisguiseWindowPayload {
@@ -173,6 +185,9 @@ export interface StickyDesktopApi {
   onStealthState(listener: (value: StealthStatePayload) => void): () => void;
   onOverlayStealthUpdate(listener: (value: StealthSettings) => void): () => void;
   debugStealth(payload: unknown): void;
+  getReadingPosition(includeLatest?: boolean): Promise<ReadingPositionRecord | null>;
+  onReadingPosition(listener: (value: ReadingPositionRecord) => void): () => void;
+  copyText(text: string): void;
 }
 
 declare global {

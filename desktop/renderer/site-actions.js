@@ -61,6 +61,10 @@ function handleShortcutCommand(command) {
     }
     if (command.type === "cycle-auto-hide") {
         cycleAutoHide();
+        return;
+    }
+    if (command.type === "toggle-reading-handoff") {
+        toggleReadingHandoff();
     }
 }
 function handleSiteShortcutKeydown(event) {

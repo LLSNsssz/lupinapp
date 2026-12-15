@@ -917,3 +917,360 @@ window.setTimeout(() => {
 window.addEventListener("sticky-reader-go-back", () => {
   ipcRenderer.send("reader:go-back");
 });
+
+// ---------- reading position ----------
+// Records where the reader is in an episode when scrolling settles, and brings a reopened
+// episode back to that spot. Positions are text-based (share of the episode's characters
+// plus a quote), so they survive window resizes, font changes and memo mode.
+
+type ReadingPositionReport = {
+  url: string;
+  title: string;
+  episode: string;
+  percent: number;
+  quote: string;
+  restored?: boolean;
+};
+
+type StoredReadingPosition = {
+  url: string;
+  percent: number;
+  quote: string;
+};
+
+const READING_ROOT_SELECTORS = [
+  "#sticky-munpia-reader-content",
+  "#novel_drawing",
+  "#novel_text",
+  "#novel_content",
+  "#tEND",
+  "#revContents",
+  ".novel_view_area",
+  ".novel_view",
+  ".viewer_contents",
+  ".episode-content",
+  ".ep-content",
+  ".viewer_body",
+  ".read_area",
+  ".view_content",
+  ".episode_viewer",
+  "main",
+  "article"
+];
+const READING_MIN_TEXT_LENGTH = 300;
+const READING_IDLE_MS = 700;
+const READING_INTENT_WINDOW_MS = 4000;
+const READING_TOP_OFFSET_PX = 12;
+const READING_RESTORE_TIMEOUT_MS = 10000;
+const READING_RESTORE_RETRY_MS = 300;
+const READING_QUOTE_MIN = 18;
+const READING_QUOTE_MAX = 60;
+let readingIdleTimer = 0;
+let readingIntentAt = 0;
+let readingRestoreToken = 0;
+
+function isReadingPositionPage(): boolean {
+  const url = location.href;
+  const rule = getReaderPreloadSiteRule(url);
+  return Boolean(rule && isReaderPreloadReadingPage(rule.id, url));
+}
+
+function normalizeReadingText(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function findReadingRoot(): HTMLElement | null {
+  for (const selector of READING_ROOT_SELECTORS) {
+    const element = document.querySelector(selector);
+    if (element instanceof HTMLElement && normalizeReadingText(element.textContent || "").length >= READING_MIN_TEXT_LENGTH) {
+      return element;
+    }
+  }
+
+  return null;
+}
+
+function collectReadingTextNodes(root: HTMLElement): Text[] {
+  const nodes: Text[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest(NON_VISUAL_ELEMENT_SELECTOR) || !(node as Text).data.trim()) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    nodes.push(node as Text);
+  }
+  return nodes;
+}
+
+function getTextNodeRect(node: Text): DOMRect {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  return range.getBoundingClientRect();
+}
+
+// Text nodes run top to bottom, so the first one whose bottom edge is below the top of the
+// viewport is the line being read.
+function findFirstVisibleTextNode(nodes: Text[]): number {
+  let low = 0;
+  let high = nodes.length - 1;
+  let found = nodes.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const rect = getTextNodeRect(nodes[middle]);
+    if (rect.bottom > READING_TOP_OFFSET_PX) {
+      found = middle;
+      high = middle - 1;
+    } else {
+      low = middle + 1;
+    }
+  }
+  return found;
+}
+
+function buildReadingQuote(nodes: Text[], index: number): string {
+  let quote = "";
+  for (let cursor = index; cursor < nodes.length && quote.length < READING_QUOTE_MIN; cursor += 1) {
+    const text = normalizeReadingText(nodes[cursor].data);
+    quote = quote ? `${quote} ${text}` : text;
+  }
+  return quote.length > READING_QUOTE_MAX ? `${quote.slice(0, READING_QUOTE_MAX).trimEnd()}…` : quote;
+}
+
+function readEpisodeLabel(): string {
+  const heading = document.querySelector("#sticky-munpia-reader-title, .episode-title, .ep_title, .tit_episode, h1");
+  const sources = [document.title, heading?.textContent || ""];
+  const patterns = [/제?\s*(\d{1,5})\s*화/, /(\d{1,5})\s*회/, /\bEP\.?\s*(\d{1,5})/i, /(\d{1,5})\s*장/];
+  for (const source of sources) {
+    for (const pattern of patterns) {
+      const match = source.match(pattern);
+      if (match) {
+        return `${match[1]}화`;
+      }
+    }
+  }
+  return "";
+}
+
+function readReadingTitle(): string {
+  const heading = document.querySelector("#sticky-munpia-reader-title, .episode-title, .ep_title, .tit_episode, h1");
+  return normalizeReadingText(heading?.textContent || document.title || "").slice(0, 120);
+}
+
+function computeReadingPosition(): ReadingPositionReport | null {
+  if (!isReadingPositionPage()) {
+    return null;
+  }
+
+  const root = findReadingRoot();
+  const nodes = root ? collectReadingTextNodes(root) : [];
+  if (nodes.length < 3) {
+    return null;
+  }
+
+  const index = findFirstVisibleTextNode(nodes);
+  let total = 0;
+  let before = 0;
+  nodes.forEach((node, cursor) => {
+    const length = normalizeReadingText(node.data).length;
+    total += length;
+    if (cursor < index) {
+      before += length;
+    }
+  });
+
+  const scroller = document.scrollingElement;
+  const atEnd = Boolean(scroller && scroller.scrollTop > 0 && scroller.scrollTop + window.innerHeight >= scroller.scrollHeight - 4);
+  return {
+    url: location.href,
+    title: readReadingTitle(),
+    episode: readEpisodeLabel(),
+    percent: atEnd ? 100 : Math.round((before / Math.max(1, total)) * 100),
+    quote: buildReadingQuote(nodes, index)
+  };
+}
+
+function reportReadingPosition(restored = false): void {
+  const position = computeReadingPosition();
+  if (position) {
+    ipcRenderer.send("reading:report", restored ? { ...position, restored: true } : position);
+  }
+}
+
+function markReadingIntent(): void {
+  readingIntentAt = Date.now();
+}
+
+// Only scrolling the reader asked for is recorded; layout jumps (memo mode rebuilding the page,
+// late-loading content) must not overwrite a saved spot with the top of the page.
+function handleReadingScroll(): void {
+  if (Date.now() - readingIntentAt > READING_INTENT_WINDOW_MS) {
+    return;
+  }
+
+  window.clearTimeout(readingIdleTimer);
+  readingIdleTimer = window.setTimeout(() => {
+    readingIdleTimer = 0;
+    reportReadingPosition();
+  }, READING_IDLE_MS);
+}
+
+const READING_RESTORE_TOP_PX = 24;
+const READING_RESTORE_TOLERANCE_PX = 8;
+const READING_RESTORE_STABLE_CHECKS = 3;
+
+function scrollTextNodeIntoView(node: Text): void {
+  const target = node.parentElement;
+  if (!target) {
+    return;
+  }
+
+  // Reading pages get smooth scrolling from the site theme; the restore jumps instead of animating.
+  target.scrollIntoView({ block: "start", behavior: "instant" });
+  const rect = getTextNodeRect(node);
+  if (Math.abs(rect.top - READING_RESTORE_TOP_PX) > 2) {
+    window.scrollBy({ top: rect.top - READING_RESTORE_TOP_PX, behavior: "instant" });
+  }
+}
+
+// Finds the saved line by its quote; repeated lines ("……") are resolved by the saved percentage,
+// and a quote that no longer exists falls back to the percentage alone.
+function findStoredReadingTarget(nodes: Text[], stored: StoredReadingPosition): number {
+  const lengths = nodes.map((node) => normalizeReadingText(node.data).length);
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  const probe = normalizeReadingText(stored.quote.replace(/…$/, "")).slice(0, 24);
+  let best = -1;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  let offset = 0;
+  nodes.forEach((node, index) => {
+    const text = normalizeReadingText(node.data);
+    if (probe && (text.startsWith(probe) || (text.length < probe.length && probe.startsWith(text)))) {
+      const distance = Math.abs((offset / Math.max(1, total)) * 100 - stored.percent);
+      if (distance < bestDistance) {
+        best = index;
+        bestDistance = distance;
+      }
+    }
+    offset += lengths[index];
+  });
+
+  if (best >= 0) {
+    return best;
+  }
+
+  const goal = (stored.percent / 100) * total;
+  let running = 0;
+  for (let index = 0; index < nodes.length; index += 1) {
+    if (running + lengths[index] > goal) {
+      return index;
+    }
+    running += lengths[index];
+  }
+  return nodes.length - 1;
+}
+
+async function restoreReadingPosition(): Promise<void> {
+  const token = ++readingRestoreToken;
+  if (!isReadingPositionPage()) {
+    return;
+  }
+
+  const url = location.href;
+  let stored: StoredReadingPosition | null = null;
+  try {
+    const value: unknown = await ipcRenderer.invoke("reading:get", url);
+    if (value && typeof value === "object") {
+      const candidate = value as Partial<StoredReadingPosition>;
+      if (typeof candidate.quote === "string" && Number.isFinite(candidate.percent)) {
+        stored = { url, percent: Number(candidate.percent), quote: candidate.quote };
+      }
+    }
+  } catch {
+    return;
+  }
+
+  if (!stored || (stored.percent <= 0 && !stored.quote)) {
+    return;
+  }
+
+  const target = stored;
+  const armedAt = Date.now();
+  let applied = false;
+  let stableChecks = 0;
+  let lastTop = Number.NaN;
+  // The viewport and late-loading text can still shift right after load, so the line is put back
+  // until it stays put for a few checks. Nothing is re-measured: the saved record is announced as is.
+  const attempt = (): void => {
+    if (token !== readingRestoreToken || location.href !== url || readingIntentAt > armedAt) {
+      return;
+    }
+
+    const root = findReadingRoot();
+    const nodes = root ? collectReadingTextNodes(root) : [];
+    if (nodes.length >= 3) {
+      if (!applied) {
+        const current = computeReadingPosition();
+        if (current && current.percent > 2) {
+          return;
+        }
+      }
+
+      const node = nodes[findStoredReadingTarget(nodes, target)];
+      const top = getTextNodeRect(node).top;
+      // A line near the end cannot reach the top of the view; it is settled once scrolling stops moving it.
+      const settled = Math.abs(top - READING_RESTORE_TOP_PX) <= READING_RESTORE_TOLERANCE_PX || Math.abs(top - lastTop) <= 1;
+      lastTop = top;
+      if (applied && settled) {
+        stableChecks += 1;
+        if (stableChecks >= READING_RESTORE_STABLE_CHECKS) {
+          const position = computeReadingPosition();
+          if (position) {
+            ipcRenderer.send("reading:report", { ...position, percent: target.percent, quote: target.quote, restored: true });
+          }
+          return;
+        }
+      } else {
+        stableChecks = 0;
+        applied = true;
+        scrollTextNodeIntoView(node);
+      }
+    }
+
+    if (Date.now() - armedAt < READING_RESTORE_TIMEOUT_MS) {
+      window.setTimeout(attempt, READING_RESTORE_RETRY_MS);
+    }
+  };
+  window.setTimeout(attempt, READING_RESTORE_RETRY_MS);
+}
+
+["wheel", "keydown", "mousedown", "touchstart"].forEach((type) => {
+  window.addEventListener(type, markReadingIntent, { capture: true, passive: true });
+});
+// The shell dispatches this before it scrolls the page on the reader's behalf (leaving the disguise screen).
+window.addEventListener("sticky-reading-intent", markReadingIntent);
+document.addEventListener("scroll", handleReadingScroll, { capture: true, passive: true });
+let readingWatchedUrl = location.href;
+window.addEventListener("load", () => {
+  readingWatchedUrl = location.href;
+  void restoreReadingPosition();
+});
+// Single-page viewers swap episodes without a load event; a URL change starts a new restore.
+window.setInterval(() => {
+  if (location.href !== readingWatchedUrl && document.readyState === "complete") {
+    readingWatchedUrl = location.href;
+    void restoreReadingPosition();
+  }
+}, 1000);
+// A scroll that has not been saved yet is saved on the way out.
+window.addEventListener("pagehide", () => {
+  if (readingIdleTimer) {
+    window.clearTimeout(readingIdleTimer);
+    readingIdleTimer = 0;
+    reportReadingPosition();
+  }
+});

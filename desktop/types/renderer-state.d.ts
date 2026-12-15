@@ -1,5 +1,6 @@
 import type {
   ReaderEventPayload,
+  ReadingPositionRecord,
   ShortcutCommand,
   StealthAutoHide,
   StealthDisguiseSkin,
@@ -17,6 +18,7 @@ declare global {
   type RendererStealthAutoHide = StealthAutoHide;
   type RendererDisguiseSkin = StealthDisguiseSkin;
   type RendererStealthState = StealthStatePayload;
+  type RendererReadingPosition = ReadingPositionRecord;
 
   type RendererBookmarkRecord = {
     id: string;

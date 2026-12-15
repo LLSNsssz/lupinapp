@@ -35,6 +35,7 @@
       "main.js",
       "preload.js",
       "stealth.js",
+      "reading-position.js",
       "assets/**/*",
       "renderer/**/*",
       "package.json",

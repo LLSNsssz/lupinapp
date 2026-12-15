@@ -6,6 +6,7 @@ import type {
   OverlayPanelStatePayload,
   ReaderBoundsPayload,
   ReaderEventPayload,
+  ReadingPositionRecord,
   RendererReadyPayload,
   ShortcutCommand,
   StartupStatus,
@@ -138,6 +139,17 @@ const stickyDesktopApi: StickyDesktopApi = {
     const handler = (_event: IpcRendererEvent, value: StealthSettings) => listener(value);
     ipcRenderer.on("overlay:stealth-update", handler);
     return () => ipcRenderer.removeListener("overlay:stealth-update", handler);
+  },
+  async getReadingPosition(includeLatest = false): Promise<ReadingPositionRecord | null> {
+    return ipcRenderer.invoke("reading:get-current", includeLatest);
+  },
+  onReadingPosition(listener: (value: ReadingPositionRecord) => void): () => void {
+    const handler = (_event: IpcRendererEvent, value: ReadingPositionRecord) => listener(value);
+    ipcRenderer.on("reading:position", handler);
+    return () => ipcRenderer.removeListener("reading:position", handler);
+  },
+  copyText(text: string): void {
+    ipcRenderer.send("clipboard:write-text", text);
   },
   debugStealth(payload: unknown): void {
     ipcRenderer.send("stealth:debug", payload);

@@ -127,6 +127,17 @@ const stickyDesktopApi = {
         electron_1.ipcRenderer.on("overlay:stealth-update", handler);
         return () => electron_1.ipcRenderer.removeListener("overlay:stealth-update", handler);
     },
+    async getReadingPosition(includeLatest = false) {
+        return electron_1.ipcRenderer.invoke("reading:get-current", includeLatest);
+    },
+    onReadingPosition(listener) {
+        const handler = (_event, value) => listener(value);
+        electron_1.ipcRenderer.on("reading:position", handler);
+        return () => electron_1.ipcRenderer.removeListener("reading:position", handler);
+    },
+    copyText(text) {
+        electron_1.ipcRenderer.send("clipboard:write-text", text);
+    },
     debugStealth(payload) {
         electron_1.ipcRenderer.send("stealth:debug", payload);
     }

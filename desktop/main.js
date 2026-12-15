@@ -10,6 +10,7 @@ const node_child_process_1 = require("node:child_process");
 const node_crypto_1 = require("node:crypto");
 const electron_1 = require("electron");
 const stealth_1 = require("./stealth");
+const reading_position_1 = require("./reading-position");
 const DEFAULT_WINDOW_WIDTH = 700;
 const DEFAULT_WINDOW_HEIGHT = 480;
 const MIN_WINDOW_WIDTH = 360;
@@ -55,7 +56,8 @@ const WINDOW_SHORTCUTS = [
     { accelerator: "CommandOrControl+Shift+E", command: { type: "toggle-disguise" } },
     { accelerator: "CommandOrControl+Shift+T", command: { type: "toggle-ticker" } },
     { accelerator: "CommandOrControl+Shift+C", command: { type: "toggle-camouflage" } },
-    { accelerator: "CommandOrControl+Shift+H", command: { type: "cycle-auto-hide" } }
+    { accelerator: "CommandOrControl+Shift+H", command: { type: "cycle-auto-hide" } },
+    { accelerator: "CommandOrControl+Shift+S", command: { type: "toggle-reading-handoff" } }
 ];
 const RUNTIME_ROOT = resolveRuntimeRoot();
 const LEGACY_PORTABLE_RUNTIME_ROOT = resolveLegacyPortableRuntimeRoot();
@@ -119,6 +121,7 @@ const stealth = (0, stealth_1.createStealthController)({
     },
     log: (event, payload) => appendStartupLog(event, payload)
 });
+const readingPositions = (0, reading_position_1.createReadingPositionStore)(node_path_1.default.join(RUNTIME_ROOT, "reading-positions.json"), (event, payload) => appendStartupLog(event, payload));
 const hasSingleInstanceLock = IS_RELEASE_VERIFY ? true : electron_1.app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
     electron_1.app.quit();
@@ -1994,6 +1997,47 @@ function handleOverlayOpen(event, value) {
 function isMainShellSender(event) {
     return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents === event.sender);
 }
+function isMainReaderSender(event) {
+    const readerView = mainWindow && !mainWindow.isDestroyed() ? mainWindow.readerView : null;
+    return Boolean(readerView && !readerView.webContents.isDestroyed() && readerView.webContents === event.sender);
+}
+function handleReadingReport(event, value) {
+    if (!isMainReaderSender(event)) {
+        return;
+    }
+    const record = readingPositions.set(value);
+    if (record && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("reading:position", record);
+    }
+}
+function handleReadingGet(event, url) {
+    if (!isMainReaderSender(event) || typeof url !== "string") {
+        return null;
+    }
+    return readingPositions.get(url);
+}
+// The current page's position; with includeLatest, the most recent one when this page has none.
+function handleReadingGetCurrent(event, includeLatest) {
+    if (!isMainShellSender(event)) {
+        return null;
+    }
+    const readerView = mainWindow && !mainWindow.isDestroyed() ? mainWindow.readerView : null;
+    const current = readerView && !readerView.webContents.isDestroyed()
+        ? readingPositions.get(readerView.webContents.getURL())
+        : null;
+    return current ?? (includeLatest === true ? readingPositions.latest() : null);
+}
+function handleClipboardWriteText(event, value) {
+    if (!isMainShellSender(event) || typeof value !== "string" || value.length > 2000) {
+        return;
+    }
+    if (IS_STEALTH_VERIFY) {
+        // Automated checks must not overwrite the clipboard of the person running them.
+        appendStartupLog("verify-clipboard-write", { text: value });
+        return;
+    }
+    electron_1.clipboard.writeText(value);
+}
 function handleStealthConfigure(event, value) {
     if (isMainShellSender(event)) {
         stealth.configure(value);
@@ -2225,6 +2269,10 @@ if (hasSingleInstanceLock) {
         electron_1.ipcMain.on("stealth:get-palette", handleStealthGetPalette);
         electron_1.ipcMain.on("stealth:debug", handleStealthDebug);
         electron_1.ipcMain.handle("stealth:get-state", handleStealthGetState);
+        electron_1.ipcMain.on("reading:report", handleReadingReport);
+        electron_1.ipcMain.handle("reading:get", handleReadingGet);
+        electron_1.ipcMain.handle("reading:get-current", handleReadingGetCurrent);
+        electron_1.ipcMain.on("clipboard:write-text", handleClipboardWriteText);
         electron_1.ipcMain.handle("window:toggle-collapsed", handleToggleCollapsed);
         electron_1.ipcMain.handle("window:toggle-always-on-top", handleToggleAlwaysOnTop);
         electron_1.ipcMain.handle("window:get-state", handleGetWindowState);
@@ -2246,6 +2294,7 @@ if (hasSingleInstanceLock) {
     });
 }
 electron_1.app.on("before-quit", () => {
+    readingPositions.flush();
     removeDevInstanceFile();
     unregisterWindowShortcuts();
     flushReaderSession();

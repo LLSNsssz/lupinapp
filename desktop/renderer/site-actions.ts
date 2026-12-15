@@ -75,6 +75,11 @@ function handleShortcutCommand(command: RendererShortcutCommand | null | undefin
 
   if (command.type === "cycle-auto-hide") {
     cycleAutoHide();
+    return;
+  }
+
+  if (command.type === "toggle-reading-handoff") {
+    toggleReadingHandoff();
   }
 }
 

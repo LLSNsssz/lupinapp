@@ -232,6 +232,9 @@ function cycleAutoHide() {
     showStealthToast(labels[nextValue]);
 }
 function setStealthMode(mode) {
+    if (mode !== "reader") {
+        closeReadingHandoff();
+    }
     stealthRuntime.mode = mode;
     document.body.classList.toggle("is-disguised", mode === "disguise");
     document.body.classList.toggle("is-ticker", mode === "ticker");
@@ -375,6 +378,8 @@ function buildStealthScrollScript(paragraph) {
 
         const text = String(node.innerText || node.textContent || "").replace(/\\s+/g, " ").trim();
         if (text && text.startsWith(probe)) {
+          // Lets the reader page record this as the new reading position.
+          window.dispatchEvent(new Event("sticky-reading-intent"));
           node.scrollIntoView({ block: "start" });
           window.scrollBy(0, -16);
           return true;

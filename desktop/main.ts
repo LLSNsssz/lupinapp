@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import {
   app,
   BrowserWindow,
+  clipboard,
   globalShortcut,
   ipcMain,
   screen,
@@ -28,6 +29,7 @@ import type {
   OverlayPanelStealthUpdatePayload,
   ReaderBoundsPayload,
   ReaderEventPayload,
+  ReadingPositionRecord,
   RendererReadyPayload,
   ShortcutCommand,
   StartupStatus,
@@ -35,6 +37,7 @@ import type {
   WindowStateSnapshot
 } from "./types/sticky-desktop";
 import { createStealthController, normalizeStealthSettings } from "./stealth";
+import { createReadingPositionStore } from "./reading-position";
 
 const DEFAULT_WINDOW_WIDTH = 700;
 const DEFAULT_WINDOW_HEIGHT = 480;
@@ -126,7 +129,8 @@ const WINDOW_SHORTCUTS: StickyShortcutBinding[] = [
   { accelerator: "CommandOrControl+Shift+E", command: { type: "toggle-disguise" } },
   { accelerator: "CommandOrControl+Shift+T", command: { type: "toggle-ticker" } },
   { accelerator: "CommandOrControl+Shift+C", command: { type: "toggle-camouflage" } },
-  { accelerator: "CommandOrControl+Shift+H", command: { type: "cycle-auto-hide" } }
+  { accelerator: "CommandOrControl+Shift+H", command: { type: "cycle-auto-hide" } },
+  { accelerator: "CommandOrControl+Shift+S", command: { type: "toggle-reading-handoff" } }
 ];
 
 const RUNTIME_ROOT = resolveRuntimeRoot();
@@ -196,6 +200,10 @@ const stealth = createStealthController({
   },
   log: (event, payload) => appendStartupLog(event, payload)
 });
+const readingPositions = createReadingPositionStore(
+  path.join(RUNTIME_ROOT, "reading-positions.json"),
+  (event, payload) => appendStartupLog(event, payload)
+);
 const hasSingleInstanceLock = IS_RELEASE_VERIFY ? true : app.requestSingleInstanceLock();
 
 if (!hasSingleInstanceLock) {
@@ -2529,6 +2537,56 @@ function isMainShellSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
   return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents === event.sender);
 }
 
+function isMainReaderSender(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  const readerView = mainWindow && !mainWindow.isDestroyed() ? mainWindow.readerView : null;
+  return Boolean(readerView && !readerView.webContents.isDestroyed() && readerView.webContents === event.sender);
+}
+
+function handleReadingReport(event: IpcMainEvent, value: unknown): void {
+  if (!isMainReaderSender(event)) {
+    return;
+  }
+
+  const record = readingPositions.set(value);
+  if (record && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("reading:position", record);
+  }
+}
+
+function handleReadingGet(event: IpcMainInvokeEvent, url: unknown): ReadingPositionRecord | null {
+  if (!isMainReaderSender(event) || typeof url !== "string") {
+    return null;
+  }
+
+  return readingPositions.get(url);
+}
+
+// The current page's position; with includeLatest, the most recent one when this page has none.
+function handleReadingGetCurrent(event: IpcMainInvokeEvent, includeLatest: unknown): ReadingPositionRecord | null {
+  if (!isMainShellSender(event)) {
+    return null;
+  }
+
+  const readerView = mainWindow && !mainWindow.isDestroyed() ? mainWindow.readerView : null;
+  const current = readerView && !readerView.webContents.isDestroyed()
+    ? readingPositions.get(readerView.webContents.getURL())
+    : null;
+  return current ?? (includeLatest === true ? readingPositions.latest() : null);
+}
+
+function handleClipboardWriteText(event: IpcMainEvent, value: unknown): void {
+  if (!isMainShellSender(event) || typeof value !== "string" || value.length > 2000) {
+    return;
+  }
+
+  if (IS_STEALTH_VERIFY) {
+    // Automated checks must not overwrite the clipboard of the person running them.
+    appendStartupLog("verify-clipboard-write", { text: value });
+    return;
+  }
+  clipboard.writeText(value);
+}
+
 function handleStealthConfigure(event: IpcMainEvent, value: unknown): void {
   if (isMainShellSender(event)) {
     stealth.configure(value);
@@ -2811,6 +2869,10 @@ if (hasSingleInstanceLock) {
     ipcMain.on("stealth:get-palette", handleStealthGetPalette);
     ipcMain.on("stealth:debug", handleStealthDebug);
     ipcMain.handle("stealth:get-state", handleStealthGetState);
+    ipcMain.on("reading:report", handleReadingReport);
+    ipcMain.handle("reading:get", handleReadingGet);
+    ipcMain.handle("reading:get-current", handleReadingGetCurrent);
+    ipcMain.on("clipboard:write-text", handleClipboardWriteText);
     ipcMain.handle("window:toggle-collapsed", handleToggleCollapsed);
     ipcMain.handle("window:toggle-always-on-top", handleToggleAlwaysOnTop);
     ipcMain.handle("window:get-state", handleGetWindowState);
@@ -2835,6 +2897,7 @@ if (hasSingleInstanceLock) {
 }
 
 app.on("before-quit", () => {
+  readingPositions.flush();
   removeDevInstanceFile();
   unregisterWindowShortcuts();
   flushReaderSession();

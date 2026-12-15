@@ -99,6 +99,7 @@ function initialize() {
     hydrateShortcutCommands();
     hydrateOverlayPanelBridge();
     initializeStealth();
+    initializeReadingHandoff();
     queueInitialNavigation();
     void hydrateStartupStatus();
     scheduleRendererReadyReport();

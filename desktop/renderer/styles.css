@@ -1850,3 +1850,134 @@ body.is-ticker .ticker-line {
 .ticker-line.is-paused .ticker-progress {
   opacity: 0.55;
 }
+
+/* ---------- Reading position ---------- */
+.reading-progress {
+  flex: 0 0 auto;
+  margin-left: 2px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.reading-progress.is-hidden,
+.reading-progress .reading-episode,
+body.is-ticker .reading-progress {
+  display: none;
+}
+
+body.is-collapsed .reading-progress {
+  font-size: 10px;
+}
+
+body.is-collapsed .reading-progress .reading-episode {
+  display: inline;
+}
+
+.reading-handoff {
+  display: none;
+}
+
+body.is-handoff .browser-stage,
+body.is-handoff .drawer-layer,
+body.is-handoff .help-popup,
+body.is-handoff .settings-popup,
+body.is-handoff .site-switch-toast {
+  display: none !important;
+}
+
+body.is-handoff .reading-handoff {
+  position: fixed;
+  top: 36px;
+  right: 6px;
+  bottom: 6px;
+  left: 6px;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.handoff-close {
+  justify-self: start;
+}
+
+.handoff-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  width: min(640px, 100%);
+  padding: 16px 20px;
+}
+
+.handoff-qr canvas {
+  display: block;
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+
+.handoff-copy {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.handoff-copy p,
+.handoff-quote {
+  margin: 0;
+}
+
+.handoff-eyebrow {
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.handoff-where {
+  font-family: "Malgun Gothic", "Segoe UI Variable", sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.handoff-title {
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+}
+
+.handoff-quote {
+  padding-left: 10px;
+  border-left: 3px solid var(--paper-edge);
+  font-family: "Malgun Gothic", "Segoe UI Variable", sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.handoff-hint {
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@media (max-width: 540px) {
+  .handoff-card {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+
+  .handoff-quote {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
