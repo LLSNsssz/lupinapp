@@ -11,7 +11,47 @@ export type ShortcutCommand =
   | { type: "open-episode-list" }
   | { type: "open-episode-comments" }
   | { type: "open-site-recent" }
-  | { type: "toggle-reader-devtools" };
+  | { type: "toggle-reader-devtools" }
+  | { type: "toggle-disguise" }
+  | { type: "toggle-ticker" }
+  | { type: "toggle-camouflage" }
+  | { type: "cycle-auto-hide" };
+
+export type StealthAutoHide = "off" | "cover" | "fold";
+export type StealthDisguiseSkin = "sheet" | "notepad" | "code" | "mail";
+export type StealthMode = "reader" | "disguise" | "ticker";
+
+export interface StealthSettings {
+  camouflage: boolean;
+  autoHide: StealthAutoHide;
+  coverOpacity: number;
+  hideDelayMs: number;
+  disguiseSkin: StealthDisguiseSkin;
+  disguiseTitle: string;
+  tickerCharsPerSecond: number;
+}
+
+export interface StealthPalette {
+  paper: string;
+  paperStrong: string;
+  ink: string;
+  inkSoft: string;
+  lineRgb: string;
+  chipRgb: string;
+  dark: boolean;
+}
+
+export interface StealthStatePayload {
+  palette: StealthPalette | null;
+  covered: boolean;
+  autoFolded: boolean;
+}
+
+export interface StealthDisguiseWindowPayload {
+  active: boolean;
+  title: string;
+  iconDataUrl: string;
+}
 
 export type OverlayPanelKind = "settings" | "help";
 export type OverlayPanelSettings = {
@@ -24,6 +64,12 @@ export type OverlayPanelSettings = {
 export interface OverlayPanelOpenPayload {
   kind: OverlayPanelKind;
   settings: OverlayPanelSettings;
+  stealth: StealthSettings;
+}
+
+export interface OverlayPanelStealthUpdatePayload {
+  revision: number;
+  stealth: StealthSettings;
 }
 
 export interface OverlayPanelRenderPayload extends OverlayPanelOpenPayload {
@@ -120,6 +166,13 @@ export interface StickyDesktopApi {
   onReaderEvent(listener: (value: ReaderEventPayload) => void): () => void;
   onOverlaySettingsUpdate(listener: (value: OverlayPanelSettings) => void): () => void;
   onOverlayPanelState(listener: (value: OverlayPanelStatePayload) => void): () => void;
+  configureStealth(settings: StealthSettings): void;
+  setStealthMode(mode: StealthMode): void;
+  setDisguiseWindow(payload: StealthDisguiseWindowPayload): void;
+  getStealthState(): Promise<StealthStatePayload>;
+  onStealthState(listener: (value: StealthStatePayload) => void): () => void;
+  onOverlayStealthUpdate(listener: (value: StealthSettings) => void): () => void;
+  debugStealth(payload: unknown): void;
 }
 
 declare global {

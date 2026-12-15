@@ -47,6 +47,55 @@ body {
   box-shadow: none;
 }
 
+:root[data-sticky-camouflage] .panel-shell {
+  background: var(--surface);
+}
+
+:root[data-sticky-camouflage="dark"] {
+  color-scheme: dark;
+}
+
+.panel-section-title {
+  margin: 6px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--stroke);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.setting-row input[type="text"] {
+  width: 100%;
+  min-height: 31px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--surface-strong);
+  color: var(--ink);
+  padding: 5px 9px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.setting-row.is-toggle {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.setting-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.setting-hint {
+  margin: -2px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
 .panel-header {
   display: flex;
   align-items: flex-start;

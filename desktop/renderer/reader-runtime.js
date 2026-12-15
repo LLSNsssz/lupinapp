@@ -564,8 +564,8 @@ async function applyAmbientPageThemeNow() {
         if (catalogThemePage && !authPage) {
             state.ambientThemeKey = (await readerController.insertCSS(`
         html, body {
-          background: #f6efb6 !important;
-          color: #231f15 !important;
+          background: var(--sticky-paper, #f6efb6) !important;
+          color: var(--sticky-ink, #231f15) !important;
           scrollbar-width: none !important;
         }
 
@@ -589,8 +589,8 @@ async function applyAmbientPageThemeNow() {
         if (minimalThemePage && !authPage) {
             state.ambientThemeKey = (await readerController.insertCSS(`
         html, body {
-          background: #f6efb6 !important;
-          color: #231f15 !important;
+          background: var(--sticky-paper, #f6efb6) !important;
+          color: var(--sticky-ink, #231f15) !important;
           scrollbar-width: none !important;
         }
 
@@ -625,8 +625,8 @@ async function applyAmbientPageThemeNow() {
         [id*='container'],
         [class*='content'],
         [id*='content'] {
-          background-color: #f6efb6 !important;
-          color: #231f15 !important;
+          background-color: var(--sticky-paper, #f6efb6) !important;
+          color: var(--sticky-ink, #231f15) !important;
         }
 
         img,
@@ -672,8 +672,8 @@ async function applyAmbientPageThemeNow() {
         }
         state.ambientThemeKey = (await readerController.insertCSS(authPage ? `
       html, body {
-        background: #f6efb6 !important;
-        color: #231f15 !important;
+        background: var(--sticky-paper, #f6efb6) !important;
+        color: var(--sticky-ink, #231f15) !important;
         scrollbar-width: none !important;
       }
 
@@ -695,8 +695,8 @@ async function applyAmbientPageThemeNow() {
       ${modalSafetyCss}
     ` : `
       html, body {
-        background: #f6efb6 !important;
-        color: #231f15 !important;
+        background: var(--sticky-paper, #f6efb6) !important;
+        color: var(--sticky-ink, #231f15) !important;
         scrollbar-width: none !important;
       }
 
@@ -776,8 +776,8 @@ async function applyAmbientPageThemeNow() {
       a,
       strong,
       em {
-        color: #231f15 !important;
-        border-color: rgba(120, 109, 36, 0.24) !important;
+        color: var(--sticky-ink, #231f15) !important;
+        border-color: rgba(var(--sticky-line-rgb, 120, 109, 36), 0.24) !important;
       }
 
       body,
@@ -791,7 +791,7 @@ async function applyAmbientPageThemeNow() {
       tr,
       td,
       th {
-        background-color: #f6efb6 !important;
+        background-color: var(--sticky-paper, #f6efb6) !important;
         background-image: none !important;
       }
 
@@ -941,9 +941,9 @@ function buildSimplifyScript(typography) {
           <style>
             :root {
               color-scheme: light;
-              --paper: #f6efb6;
-              --ink: #302816;
-              --ink-soft: #62543f;
+              --paper: var(--sticky-paper, #f6efb6);
+              --ink: var(--sticky-ink, #302816);
+              --ink-soft: var(--sticky-ink-soft, #62543f);
             }
             * { box-sizing: border-box; }
             body {

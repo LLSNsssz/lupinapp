@@ -121,6 +121,7 @@ function initialize(): void {
   hydrateWindowState();
   hydrateShortcutCommands();
   hydrateOverlayPanelBridge();
+  initializeStealth();
   queueInitialNavigation();
   void hydrateStartupStatus();
   scheduleRendererReadyReport();
@@ -526,7 +527,8 @@ async function toggleOverlayPanelNow(kind: "settings" | "help"): Promise<void> {
 
   const panelState = await window.stickyDesktop.openOverlayPanel({
     kind,
-    settings: getOverlayPanelSettingsPayload()
+    settings: getOverlayPanelSettingsPayload(),
+    stealth: getStealthSettingsPayload()
   });
   activeOverlayPanelKind = panelState.kind;
   renderOverlayPanelState();

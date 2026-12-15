@@ -129,16 +129,71 @@ function getStyleHost() {
 function getMaskHost() {
     return document.body ?? document.documentElement;
 }
+const READER_PALETTE_VARIABLES = [
+    ["--sticky-paper", "paper"],
+    ["--sticky-paper-strong", "paperStrong"],
+    ["--sticky-ink", "ink"],
+    ["--sticky-ink-soft", "inkSoft"],
+    ["--sticky-line-rgb", "lineRgb"],
+    ["--sticky-chip-rgb", "chipRgb"]
+];
+function isReaderStealthPalette(value) {
+    if (!value || typeof value !== "object") {
+        return false;
+    }
+    const palette = value;
+    const hexPattern = /^#[0-9a-f]{6}$/i;
+    const rgbPattern = /^\d{1,3}, \d{1,3}, \d{1,3}$/;
+    return hexPattern.test(String(palette.paper))
+        && hexPattern.test(String(palette.paperStrong))
+        && hexPattern.test(String(palette.ink))
+        && hexPattern.test(String(palette.inkSoft))
+        && rgbPattern.test(String(palette.lineRgb))
+        && rgbPattern.test(String(palette.chipRgb));
+}
+function readInitialReaderPalette() {
+    try {
+        const value = electron_1.ipcRenderer.sendSync("stealth:get-palette");
+        return isReaderStealthPalette(value) ? value : null;
+    }
+    catch {
+        return null;
+    }
+}
+let readerStealthPalette = readInitialReaderPalette();
+// Camouflage colours are set as inline custom properties on <html>, which outrank the
+// memo stylesheet defaults while every rule keeps its original colour as the fallback.
+function applyReaderStealthPalette() {
+    const root = document.documentElement;
+    if (!root) {
+        return;
+    }
+    if (!readerStealthPalette) {
+        READER_PALETTE_VARIABLES.forEach(([name]) => root.style.removeProperty(name));
+        root.removeAttribute("data-sticky-camouflage");
+        return;
+    }
+    const palette = readerStealthPalette;
+    READER_PALETTE_VARIABLES.forEach(([name, key]) => {
+        root.style.setProperty(name, String(palette[key]), "important");
+    });
+    root.setAttribute("data-sticky-camouflage", palette.dark ? "dark" : "light");
+}
+electron_1.ipcRenderer.on("stealth:palette", (_event, value) => {
+    readerStealthPalette = isReaderStealthPalette(value) ? value : null;
+    applyReaderStealthPalette();
+});
 function paintRootSurface() {
+    applyReaderStealthPalette();
     if (document.documentElement) {
-        document.documentElement.style.backgroundColor = "#f6efb6";
+        document.documentElement.style.backgroundColor = "var(--sticky-paper, #f6efb6)";
         document.documentElement.style.backgroundImage = "none";
-        document.documentElement.style.color = "#231f15";
+        document.documentElement.style.color = "var(--sticky-ink, #231f15)";
     }
     if (document.body) {
-        document.body.style.backgroundColor = "#f6efb6";
+        document.body.style.backgroundColor = "var(--sticky-paper, #f6efb6)";
         document.body.style.backgroundImage = "none";
-        document.body.style.color = "#231f15";
+        document.body.style.color = "var(--sticky-ink, #231f15)";
     }
 }
 function ensureBaseThemeStyle() {
@@ -286,7 +341,7 @@ function buildDynamicSiteTheme(url) {
         background-image: none !important;
         color: var(--sticky-ink) !important;
         box-shadow: none !important;
-        border-color: rgba(120, 109, 36, 0.24) !important;
+        border-color: rgba(var(--sticky-line-rgb, 120, 109, 36), 0.24) !important;
       }
 
       header,
@@ -419,7 +474,7 @@ function buildDynamicSiteTheme(url) {
         background-color: var(--sticky-paper) !important;
         background-image: none !important;
         box-shadow: none !important;
-        border-color: rgba(120, 109, 36, 0.24) !important;
+        border-color: rgba(var(--sticky-line-rgb, 120, 109, 36), 0.24) !important;
       }
     `;
     }

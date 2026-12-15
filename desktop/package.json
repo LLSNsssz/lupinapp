@@ -34,6 +34,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "stealth.js",
       "assets/**/*",
       "renderer/**/*",
       "package.json",

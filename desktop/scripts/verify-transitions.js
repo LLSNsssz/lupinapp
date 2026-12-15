@@ -374,7 +374,8 @@ async function waitForPanelRendered(shell, panel, previousRevision) {
         visibility: document.visibilityState,
         width: document.body.getBoundingClientRect().width,
         title: document.querySelector("#panel-title")?.textContent || "",
-        rows: document.querySelectorAll(".setting-row").length
+        rows: document.querySelectorAll(".settings-list:not([data-section='stealth']) .setting-row").length,
+        stealthRows: document.querySelectorAll(".settings-list[data-section='stealth'] .setting-row").length
       }))()`);
       lastSnapshot = snapshot;
       return (
@@ -383,6 +384,7 @@ async function waitForPanelRendered(shell, panel, previousRevision) {
         && snapshot.width > 0
         && snapshot.title === "Display"
         && snapshot.rows === 4
+        && snapshot.stealthRows === 7
       ) ? snapshot : null;
     }, "settings panel painted", 5000);
   } catch (error) {
@@ -427,6 +429,11 @@ async function run() {
       (target) => target.url.endsWith("/renderer/panel.html"),
       "panel target"
     );
+    // The target shows up while index.html is still parsing; wait for the shell scripts to run.
+    await waitUntil(
+      () => shell.evaluate(`document.readyState === "complete" && typeof readerController === "object"`),
+      "shell scripts loaded"
+    );
 
     const fixtureUrl = await shell.evaluate(`(() => {
       const fixture = new URL("./${FIXTURE_NAME}?site=novelpia.com&viewer=1", location.href).href;
@@ -457,10 +464,14 @@ async function run() {
       await click(shell, "#toggle-simplify");
       const shellSnapshot = await waitForModeDrain(shell);
       assertSettledShell(shellSnapshot, `mode toggle ${index + 1}`);
+      let lastModeReaderSnapshot = null;
       const readerSnapshot = await waitUntil(async () => {
         const snapshot = await getReaderSnapshot(reader);
+        lastModeReaderSnapshot = snapshot;
         return snapshot.ready === "1" && snapshot.maskVisibility === "hidden" ? snapshot : null;
-      }, `reader after mode toggle ${index + 1}`, 6000);
+      }, `reader after mode toggle ${index + 1}`, 6000).catch((error) => {
+        throw new Error(`${error.message}; last reader snapshot=${JSON.stringify(lastModeReaderSnapshot)}`);
+      });
       assertReader(readerSnapshot, readyRevision, `mode toggle ${index + 1}`);
       readyRevision = readerSnapshot.readyRevision;
     }

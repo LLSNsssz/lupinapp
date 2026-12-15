@@ -15,6 +15,7 @@
   "include": [
     "main.ts",
     "preload.ts",
+    "stealth.ts",
     "renderer/**/*.ts",
     "types/**/*.d.ts"
   ],

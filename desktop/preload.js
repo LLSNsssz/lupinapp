@@ -104,6 +104,31 @@ const stickyDesktopApi = {
         const handler = (_event, value) => listener(value);
         electron_1.ipcRenderer.on("overlay:state", handler);
         return () => electron_1.ipcRenderer.removeListener("overlay:state", handler);
+    },
+    configureStealth(settings) {
+        electron_1.ipcRenderer.send("stealth:configure", settings);
+    },
+    setStealthMode(mode) {
+        electron_1.ipcRenderer.send("stealth:set-mode", mode);
+    },
+    setDisguiseWindow(payload) {
+        electron_1.ipcRenderer.send("stealth:set-disguise-window", payload);
+    },
+    async getStealthState() {
+        return electron_1.ipcRenderer.invoke("stealth:get-state");
+    },
+    onStealthState(listener) {
+        const handler = (_event, value) => listener(value);
+        electron_1.ipcRenderer.on("stealth:state", handler);
+        return () => electron_1.ipcRenderer.removeListener("stealth:state", handler);
+    },
+    onOverlayStealthUpdate(listener) {
+        const handler = (_event, value) => listener(value);
+        electron_1.ipcRenderer.on("overlay:stealth-update", handler);
+        return () => electron_1.ipcRenderer.removeListener("overlay:stealth-update", handler);
+    },
+    debugStealth(payload) {
+        electron_1.ipcRenderer.send("stealth:debug", payload);
     }
 };
 electron_1.contextBridge.exposeInMainWorld("stickyDesktop", stickyDesktopApi);

@@ -9,6 +9,7 @@ const node_path_1 = __importDefault(require("node:path"));
 const node_child_process_1 = require("node:child_process");
 const node_crypto_1 = require("node:crypto");
 const electron_1 = require("electron");
+const stealth_1 = require("./stealth");
 const DEFAULT_WINDOW_WIDTH = 700;
 const DEFAULT_WINDOW_HEIGHT = 480;
 const MIN_WINDOW_WIDTH = 360;
@@ -50,7 +51,11 @@ const WINDOW_SHORTCUTS = [
     { accelerator: "CommandOrControl+Alt+L", command: { type: "open-episode-list" } },
     { accelerator: "CommandOrControl+Alt+C", command: { type: "open-episode-comments" } },
     { accelerator: "CommandOrControl+Alt+R", command: { type: "open-site-recent" } },
-    { accelerator: "CommandOrControl+Alt+D", command: { type: "toggle-reader-devtools" } }
+    { accelerator: "CommandOrControl+Alt+D", command: { type: "toggle-reader-devtools" } },
+    { accelerator: "CommandOrControl+Shift+E", command: { type: "toggle-disguise" } },
+    { accelerator: "CommandOrControl+Shift+T", command: { type: "toggle-ticker" } },
+    { accelerator: "CommandOrControl+Shift+C", command: { type: "toggle-camouflage" } },
+    { accelerator: "CommandOrControl+Shift+H", command: { type: "cycle-auto-hide" } }
 ];
 const RUNTIME_ROOT = resolveRuntimeRoot();
 const LEGACY_PORTABLE_RUNTIME_ROOT = resolveLegacyPortableRuntimeRoot();
@@ -90,6 +95,30 @@ let overlayPanelRecoveryTimer = null;
 let overlayPanelAckTimer = null;
 let overlayPanelRecoveryAttempts = 0;
 let visibleWindowCache = null;
+const DEFAULT_PAPER_COLOR = "#f6efb6";
+const DEFAULT_WINDOW_TITLE = "Sticky Lupin Desktop";
+const IS_STEALTH_VERIFY = process.env.STICKY_STEALTH_VERIFY === "1";
+const stealth = (0, stealth_1.createStealthController)({
+    appRoot: APP_ROOT,
+    defaultTitle: DEFAULT_WINDOW_TITLE,
+    defaultIconPath: APP_ICON_PATH,
+    defaultPaper: DEFAULT_PAPER_COLOR,
+    enabled: !IS_RELEASE_VERIFY || IS_STEALTH_VERIFY,
+    debugHooks: IS_STEALTH_VERIFY,
+    getWindow: () => mainWindow,
+    getReaderContents: () => {
+        const readerView = mainWindow?.readerView;
+        return readerView && !readerView.webContents.isDestroyed() ? readerView.webContents : null;
+    },
+    getPanelView: () => overlayPanelView,
+    isCollapsed: () => Boolean(mainWindow?.stickyState?.collapsed),
+    toggleCollapsed: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            toggleCollapsed(mainWindow);
+        }
+    },
+    log: (event, payload) => appendStartupLog(event, payload)
+});
 const hasSingleInstanceLock = IS_RELEASE_VERIFY ? true : electron_1.app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
     electron_1.app.quit();
@@ -772,7 +801,7 @@ function createDefaultReaderBounds() {
 }
 function getOverlayPanelSize(kind) {
     if (kind === "settings") {
-        return { width: 320, height: 320 };
+        return { width: 320, height: 560 };
     }
     return { width: 276, height: 280 };
 }
@@ -962,7 +991,7 @@ function createOverlayPanelView(parent) {
     parent.overlayPanelView = panelView;
     overlayPanelReady = false;
     overlayPanelRenderedRevision = 0;
-    panelView.setBackgroundColor("#f6efb6");
+    panelView.setBackgroundColor(stealth.getPalette()?.paper ?? DEFAULT_PAPER_COLOR);
     panelView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     panelView.setVisible(false);
     parent.contentView.addChildView(panelView);
@@ -1482,10 +1511,10 @@ function createWindow() {
         titleBarStyle: "hidden",
         maximizable: false,
         fullscreenable: false,
-        backgroundColor: "#f6efb6",
+        backgroundColor: DEFAULT_PAPER_COLOR,
         icon: APP_ICON_PATH,
         roundedCorners: true,
-        title: "Sticky Lupin Desktop",
+        title: DEFAULT_WINDOW_TITLE,
         webPreferences: {
             preload: node_path_1.default.join(APP_ROOT, "preload.js"),
             contextIsolation: true,
@@ -1536,6 +1565,10 @@ function createWindow() {
         return { action: "deny" };
     });
     window.stickyState = createDefaultStickyState(window);
+    // The shell keeps its own <title>; the window title is only changed by the disguise screen.
+    window.on("page-title-updated", (event) => {
+        event.preventDefault();
+    });
     window.once("ready-to-show", () => {
         appendStartupLog("ready-to-show", { rendererReady: Boolean(window.rendererReady) });
     });
@@ -1622,6 +1655,7 @@ function createWindow() {
         overlayPanelPendingPayload = null;
     });
     mainWindow = window;
+    stealth.attach(window);
     return window;
 }
 function getSenderWindowOrThrow(sender) {
@@ -1768,6 +1802,16 @@ function isOverlayPanelOpenPayload(value) {
     const payload = value;
     return ((payload.kind === "settings" || payload.kind === "help") &&
         isOverlayPanelSettings(payload.settings));
+}
+function isOverlayPanelStealthUpdatePayload(value) {
+    if (!value || typeof value !== "object") {
+        return false;
+    }
+    const payload = value;
+    return (Number.isInteger(payload.revision)
+        && Number(payload.revision) > 0
+        && Boolean(payload.stealth)
+        && typeof payload.stealth === "object");
 }
 function handleGetStartupStatus() {
     return { ...startupStatus };
@@ -1927,12 +1971,74 @@ function handleOverlayUpdateSettings(event, value) {
     }
     mainWindow.webContents.send("overlay:settings-update", value.settings);
 }
+function handleOverlayUpdateStealth(event, value) {
+    if (!mainWindow
+        || mainWindow.isDestroyed()
+        || !isCurrentOverlayPanelSender(event)
+        || !isOverlayPanelStealthUpdatePayload(value)
+        || value.revision !== overlayPanelRevision) {
+        return;
+    }
+    mainWindow.webContents.send("overlay:stealth-update", (0, stealth_1.normalizeStealthSettings)(value.stealth));
+}
 function handleOverlayOpen(event, value) {
     const window = getSenderWindowOrThrow(event.sender);
     if (!isOverlayPanelOpenPayload(value)) {
         return sendOverlayPanelState(window, overlayPanelKind);
     }
-    return openOverlayPanel(window, value);
+    return openOverlayPanel(window, {
+        ...value,
+        stealth: (0, stealth_1.normalizeStealthSettings)(value.stealth)
+    });
+}
+function isMainShellSender(event) {
+    return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents === event.sender);
+}
+function handleStealthConfigure(event, value) {
+    if (isMainShellSender(event)) {
+        stealth.configure(value);
+    }
+}
+function handleStealthSetMode(event, value) {
+    if (!isMainShellSender(event)) {
+        return;
+    }
+    stealth.setMode(value);
+    if (value === "disguise" && mainWindow && !mainWindow.isDestroyed()) {
+        // The hidden reader view may still hold keyboard focus; the disguise screen lives in the shell.
+        mainWindow.webContents.focus();
+    }
+}
+function handleStealthSetDisguiseWindow(event, value) {
+    if (isMainShellSender(event)) {
+        stealth.setDisguiseWindow(value);
+    }
+}
+function handleStealthGetState() {
+    return stealth.getState();
+}
+function handleStealthGetPalette(event) {
+    // Reader and panel preloads ask synchronously so the first paint already uses the palette.
+    event.returnValue = stealth.getPalette();
+}
+function handleStealthDebug(event, value) {
+    if (!IS_STEALTH_VERIFY || !isMainShellSender(event) || !value || typeof value !== "object") {
+        return;
+    }
+    const payload = value;
+    if (payload.presence === "inside" || payload.presence === "outside" || payload.presence === "real") {
+        stealth.debugSetPresence(payload.presence === "real" ? null : payload.presence === "inside");
+    }
+    if (payload.color === null) {
+        stealth.debugSampleColor(null);
+    }
+    else if (payload.color && typeof payload.color === "object") {
+        const color = payload.color;
+        const channels = [color.r, color.g, color.b].map((channel) => Number(channel));
+        if (channels.every((channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255)) {
+            stealth.debugSampleColor({ r: channels[0], g: channels[1], b: channels[2] });
+        }
+    }
 }
 function handleOverlayClose(event) {
     return closeOverlayPanel(getSenderWindowOrThrow(event.sender));
@@ -2112,6 +2218,13 @@ if (hasSingleInstanceLock) {
         electron_1.ipcMain.on("overlay:request-close", handleOverlayRequestClose);
         electron_1.ipcMain.on("overlay:rendered", handleOverlayRendered);
         electron_1.ipcMain.on("overlay:update-settings", handleOverlayUpdateSettings);
+        electron_1.ipcMain.on("overlay:update-stealth", handleOverlayUpdateStealth);
+        electron_1.ipcMain.on("stealth:configure", handleStealthConfigure);
+        electron_1.ipcMain.on("stealth:set-mode", handleStealthSetMode);
+        electron_1.ipcMain.on("stealth:set-disguise-window", handleStealthSetDisguiseWindow);
+        electron_1.ipcMain.on("stealth:get-palette", handleStealthGetPalette);
+        electron_1.ipcMain.on("stealth:debug", handleStealthDebug);
+        electron_1.ipcMain.handle("stealth:get-state", handleStealthGetState);
         electron_1.ipcMain.handle("window:toggle-collapsed", handleToggleCollapsed);
         electron_1.ipcMain.handle("window:toggle-always-on-top", handleToggleAlwaysOnTop);
         electron_1.ipcMain.handle("window:get-state", handleGetWindowState);
