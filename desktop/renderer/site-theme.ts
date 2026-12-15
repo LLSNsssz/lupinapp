@@ -976,16 +976,16 @@ function buildCatalogShellCss(url: string): string {
       opacity: 1 !important;
     }
 
-    [class*='grid'],
-    [id*='grid'],
-    [class*='rank'],
-    [id*='rank'],
-    [class*='search'],
-    [id*='search'],
-    [class*='result'],
-    [id*='result'],
-    [class*='list'],
-    [id*='list'] {
+    :is(div, section, main, ul, ol, form, nav)[class*='grid'],
+    :is(div, section, main, ul, ol, form, nav)[id*='grid'],
+    :is(div, section, main, ul, ol, form, nav)[class*='rank'],
+    :is(div, section, main, ul, ol, form, nav)[id*='rank'],
+    :is(div, section, main, ul, ol, form, nav)[class*='search'],
+    :is(div, section, main, ul, ol, form, nav)[id*='search'],
+    :is(div, section, main, ul, ol, form, nav)[class*='result'],
+    :is(div, section, main, ul, ol, form, nav)[id*='result'],
+    :is(div, section, main, ul, ol, form, nav)[class*='list'],
+    :is(div, section, main, ul, ol, form, nav)[id*='list'] {
       display: block !important;
       grid-template-columns: 1fr !important;
       gap: 0 !important;
@@ -3620,7 +3620,7 @@ function buildSiteDomAdapterScript(
           removeDecorativeNodes(document);
           decorateSmallButtons(body);
 
-          body.querySelectorAll("[class*='rank'], [id*='rank'], [class*='search'], [id*='search'], [class*='list'], [id*='list']").forEach((node) => {
+          body.querySelectorAll(":is(div, section, main, ul, ol, form, nav)[class*='rank'], :is(div, section, main, ul, ol, form, nav)[id*='rank'], :is(div, section, main, ul, ol, form, nav)[class*='search'], :is(div, section, main, ul, ol, form, nav)[id*='search'], :is(div, section, main, ul, ol, form, nav)[class*='list'], :is(div, section, main, ul, ol, form, nav)[id*='list']").forEach((node) => {
             if (!(node instanceof HTMLElement)) {
               return;
             }
@@ -3631,7 +3631,7 @@ function buildSiteDomAdapterScript(
             node.style.overflow = "visible";
           });
 
-          body.querySelectorAll("li, [class*='item'], [id*='item'], [class*='card'], [id*='card']").forEach((node) => {
+          body.querySelectorAll("li, :is(div, section, article, a, button)[class*='item'], :is(div, section, article, a, button)[id*='item'], :is(div, section, article, a, button)[class*='card'], :is(div, section, article, a, button)[id*='card']").forEach((node) => {
             if (!(node instanceof HTMLElement)) {
               return;
             }

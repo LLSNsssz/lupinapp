@@ -3,6 +3,8 @@ const panelTitle = document.querySelector("#panel-title");
 const panelEyebrow = document.querySelector("#panel-eyebrow");
 const panelContent = document.querySelector("#panel-content");
 const closePanelButton = document.querySelector("#close-panel");
+let activePanelRevision = 0;
+let acknowledgedPanelRevision = 0;
 const HELP_ROWS = [
     ["Settings", "Ctrl+,"],
     ["Memo mode", "Ctrl+M"],
@@ -14,12 +16,16 @@ const HELP_ROWS = [
     ["Episode list", "Ctrl+Alt+L"]
 ];
 closePanelButton?.addEventListener("click", () => {
-    window.stickyOverlayPanel?.close();
+    if (activePanelRevision > 0) {
+        window.stickyOverlayPanel?.close(activePanelRevision);
+    }
 });
 window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
         event.preventDefault();
-        window.stickyOverlayPanel?.close();
+        if (activePanelRevision > 0) {
+            window.stickyOverlayPanel?.close(activePanelRevision);
+        }
     }
 });
 function createSettingRow(label, control, output) {
@@ -54,7 +60,7 @@ function renderHelp() {
     });
     panelContent.append(list);
 }
-function renderSettings(settings) {
+function renderSettings(settings, revision) {
     if (!panelTitle || !panelEyebrow || !panelContent) {
         return;
     }
@@ -110,7 +116,9 @@ function renderSettings(settings) {
         fontSizeOutput.value = `${nextSettings.fontSize}px`;
         lineHeightOutput.value = nextSettings.lineHeight.toFixed(1);
         letterSpacingOutput.value = `${nextSettings.letterSpacing.toFixed(3)}em`;
-        window.stickyOverlayPanel?.updateSettings(nextSettings);
+        if (revision === activePanelRevision) {
+            window.stickyOverlayPanel?.updateSettings(revision, nextSettings);
+        }
     }
     fontFamilySelect.addEventListener("change", emitSettings);
     fontSizeInput.addEventListener("input", emitSettings);
@@ -120,9 +128,26 @@ function renderSettings(settings) {
     panelContent.append(list);
 }
 window.stickyOverlayPanel?.onOpen((payload) => {
-    if (payload.kind === "help") {
-        renderHelp();
+    if (!Number.isFinite(payload.revision) || payload.revision < activePanelRevision) {
         return;
     }
-    renderSettings(payload.settings);
+    activePanelRevision = payload.revision;
+    if (payload.kind === "help") {
+        renderHelp();
+    }
+    else {
+        renderSettings(payload.settings, payload.revision);
+    }
+    const acknowledgeRenderedPanel = () => {
+        if (activePanelRevision !== payload.revision
+            || acknowledgedPanelRevision >= payload.revision) {
+            return;
+        }
+        acknowledgedPanelRevision = payload.revision;
+        window.stickyOverlayPanel?.rendered(payload.revision);
+    };
+    window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(acknowledgeRenderedPanel);
+    });
+    window.setTimeout(acknowledgeRenderedPanel, 240);
 });

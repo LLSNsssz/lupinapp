@@ -6,7 +6,9 @@ import type {
   OverlayPanelStatePayload,
   ReaderBoundsPayload,
   ReaderEventPayload,
+  RendererReadyPayload,
   ShortcutCommand,
+  StartupStatus,
   StickyDesktopApi,
   WindowStateSnapshot
 } from "./types/sticky-desktop";
@@ -14,6 +16,12 @@ import type {
 const stickyDesktopApi: StickyDesktopApi = {
   platform: process.platform,
   appVersion: packageJson.version,
+  reportRendererReady(payload: RendererReadyPayload): void {
+    ipcRenderer.send("app:renderer-ready", payload);
+  },
+  async getStartupStatus(): Promise<StartupStatus> {
+    return ipcRenderer.invoke("app:get-startup-status");
+  },
   minimizeWindow() {
     ipcRenderer.send("window:minimize");
   },

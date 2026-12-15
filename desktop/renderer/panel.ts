@@ -8,12 +8,15 @@ type PanelSettings = {
 type PanelPayload = {
   kind: "settings" | "help";
   settings: PanelSettings;
+  revision: number;
 };
 
 const panelTitle = document.querySelector<HTMLElement>("#panel-title");
 const panelEyebrow = document.querySelector<HTMLElement>("#panel-eyebrow");
 const panelContent = document.querySelector<HTMLElement>("#panel-content");
 const closePanelButton = document.querySelector<HTMLButtonElement>("#close-panel");
+let activePanelRevision = 0;
+let acknowledgedPanelRevision = 0;
 
 const HELP_ROWS = [
   ["Settings", "Ctrl+,"],
@@ -27,13 +30,17 @@ const HELP_ROWS = [
 ] as const;
 
 closePanelButton?.addEventListener("click", () => {
-  window.stickyOverlayPanel?.close();
+  if (activePanelRevision > 0) {
+    window.stickyOverlayPanel?.close(activePanelRevision);
+  }
 });
 
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     event.preventDefault();
-    window.stickyOverlayPanel?.close();
+    if (activePanelRevision > 0) {
+      window.stickyOverlayPanel?.close(activePanelRevision);
+    }
   }
 });
 
@@ -81,7 +88,7 @@ function renderHelp(): void {
   panelContent.append(list);
 }
 
-function renderSettings(settings: PanelSettings): void {
+function renderSettings(settings: PanelSettings, revision: number): void {
   if (!panelTitle || !panelEyebrow || !panelContent) {
     return;
   }
@@ -148,7 +155,9 @@ function renderSettings(settings: PanelSettings): void {
     fontSizeOutput.value = `${nextSettings.fontSize}px`;
     lineHeightOutput.value = nextSettings.lineHeight.toFixed(1);
     letterSpacingOutput.value = `${nextSettings.letterSpacing.toFixed(3)}em`;
-    window.stickyOverlayPanel?.updateSettings(nextSettings);
+    if (revision === activePanelRevision) {
+      window.stickyOverlayPanel?.updateSettings(revision, nextSettings);
+    }
   }
 
   fontFamilySelect.addEventListener("change", emitSettings);
@@ -167,10 +176,31 @@ function renderSettings(settings: PanelSettings): void {
 }
 
 window.stickyOverlayPanel?.onOpen((payload: PanelPayload) => {
-  if (payload.kind === "help") {
-    renderHelp();
+  if (!Number.isFinite(payload.revision) || payload.revision < activePanelRevision) {
     return;
   }
 
-  renderSettings(payload.settings);
+  activePanelRevision = payload.revision;
+  if (payload.kind === "help") {
+    renderHelp();
+  } else {
+    renderSettings(payload.settings, payload.revision);
+  }
+
+  const acknowledgeRenderedPanel = (): void => {
+    if (
+      activePanelRevision !== payload.revision
+      || acknowledgedPanelRevision >= payload.revision
+    ) {
+      return;
+    }
+
+    acknowledgedPanelRevision = payload.revision;
+    window.stickyOverlayPanel?.rendered(payload.revision);
+  };
+
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(acknowledgeRenderedPanel);
+  });
+  window.setTimeout(acknowledgeRenderedPanel, 240);
 });

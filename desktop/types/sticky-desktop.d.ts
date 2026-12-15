@@ -26,6 +26,19 @@ export interface OverlayPanelOpenPayload {
   settings: OverlayPanelSettings;
 }
 
+export interface OverlayPanelRenderPayload extends OverlayPanelOpenPayload {
+  revision: number;
+}
+
+export interface OverlayPanelRenderedPayload {
+  revision: number;
+}
+
+export interface OverlayPanelSettingsUpdatePayload {
+  revision: number;
+  settings: OverlayPanelSettings;
+}
+
 export interface OverlayPanelStatePayload {
   kind: OverlayPanelKind | "";
 }
@@ -60,9 +73,26 @@ export interface ReaderEventPayload {
   errorDescription?: string;
 }
 
+export interface RendererReadyPayload {
+  shellElementCount: number;
+  stageWidth: number;
+  stageHeight: number;
+}
+
+export interface StartupStatus {
+  dataLocation: "development" | "local-app-data" | "release-verify" | "override";
+  legacyDataMigrated: boolean;
+  profileRecovered: boolean;
+  recoveryReason: "" | "windows-credentials-changed";
+  signInAgainRequired: boolean;
+  softwareRendering: boolean;
+}
+
 export interface StickyDesktopApi {
   platform: NodeJS.Platform;
   appVersion: string;
+  reportRendererReady(payload: RendererReadyPayload): void;
+  getStartupStatus(): Promise<StartupStatus>;
   minimizeWindow(): void;
   toggleMaximizeWindow(): void;
   closeWindow(): void;

@@ -8,6 +8,12 @@ const package_json_1 = __importDefault(require("./package.json"));
 const stickyDesktopApi = {
     platform: process.platform,
     appVersion: package_json_1.default.version,
+    reportRendererReady(payload) {
+        electron_1.ipcRenderer.send("app:renderer-ready", payload);
+    },
+    async getStartupStatus() {
+        return electron_1.ipcRenderer.invoke("app:get-startup-status");
+    },
     minimizeWindow() {
         electron_1.ipcRenderer.send("window:minimize");
     },

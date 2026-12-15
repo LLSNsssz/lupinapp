@@ -4,6 +4,9 @@ const STICKY_READER_BASE_STYLE_ID = "sticky-reader-base-style";
 const STICKY_READER_SITE_STYLE_ID = "sticky-reader-site-style";
 const STICKY_READER_MASK_ID = "sticky-reader-mask";
 const STICKY_READER_READY_ATTR = "data-sticky-reader-ready";
+const READER_MASK_FAIL_OPEN_DELAY = 1800;
+let readerMaskFailOpenTimer = 0;
+const NON_VISUAL_ELEMENT_SELECTOR = "script, style, noscript, template, link, meta, title, base";
 const STICKY_READER_BASE_THEME = `
   :root {
     color-scheme: light !important;
@@ -33,6 +36,19 @@ const STICKY_READER_BASE_THEME = `
     display: none !important;
   }
 
+  script,
+  style,
+  noscript,
+  template,
+  link,
+  meta,
+  title,
+  base {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+
   #${STICKY_READER_MASK_ID} {
     position: fixed !important;
     inset: 0 !important;
@@ -50,8 +66,6 @@ const STICKY_READER_BASE_THEME = `
   }
 `;
 let lastSiteStyleSignature = "";
-const transientRevealTimers = new Set<number>();
-const TRANSIENT_REVEAL_DELAYS = [700, 1800];
 type ReaderPreloadSiteId = "novelpia" | "munpia" | "kakaopage" | "joara";
 
 type ReaderPreloadSiteRule = {
@@ -197,6 +211,48 @@ function ensureReaderMask(): void {
 function ensureReaderShell(): void {
   ensureBaseThemeStyle();
   ensureReaderMask();
+  suppressNonVisualElements(document);
+}
+
+function hideNonVisualElement(element: Element): void {
+  if (!(element instanceof HTMLElement) || !element.matches(NON_VISUAL_ELEMENT_SELECTOR)) {
+    return;
+  }
+
+  element.style.setProperty("display", "none", "important");
+  element.style.setProperty("visibility", "hidden", "important");
+  element.style.setProperty("pointer-events", "none", "important");
+}
+
+function suppressNonVisualElements(root: ParentNode): void {
+  if (root instanceof Element) {
+    hideNonVisualElement(root);
+  }
+
+  root.querySelectorAll(NON_VISUAL_ELEMENT_SELECTOR).forEach((element) => {
+    hideNonVisualElement(element);
+  });
+}
+
+function clearReaderMaskFailOpenTimer(): void {
+  window.clearTimeout(readerMaskFailOpenTimer);
+  readerMaskFailOpenTimer = 0;
+}
+
+function scheduleReaderMaskFailOpen(): void {
+  if (document.documentElement?.getAttribute(STICKY_READER_READY_ATTR) === "1") {
+    clearReaderMaskFailOpenTimer();
+    return;
+  }
+
+  if (readerMaskFailOpenTimer) {
+    return;
+  }
+
+  readerMaskFailOpenTimer = window.setTimeout(() => {
+    readerMaskFailOpenTimer = 0;
+    document.documentElement?.setAttribute(STICKY_READER_READY_ATTR, "1");
+  }, READER_MASK_FAIL_OPEN_DELAY);
 }
 
 function setReaderMaskReady(isReady: boolean): void {
@@ -205,6 +261,11 @@ function setReaderMaskReady(isReady: boolean): void {
   }
 
   document.documentElement.setAttribute(STICKY_READER_READY_ATTR, isReady ? "1" : "0");
+  if (isReady) {
+    clearReaderMaskFailOpenTimer();
+  } else {
+    scheduleReaderMaskFailOpen();
+  }
 }
 
 function syncReadyState(): void {
@@ -666,72 +727,45 @@ function ensureDynamicSiteStyle(): void {
   }
 }
 
-function shouldTriggerTransientMask(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) {
-    return false;
-  }
-
-  const actionNode = target.closest("a, button, [role='button']");
-  if (!(actionNode instanceof HTMLElement)) {
-    return false;
-  }
-
-  const rawText = [
-    actionNode.innerText,
-    actionNode.textContent,
-    actionNode.getAttribute("aria-label"),
-    actionNode.getAttribute("title"),
-    actionNode.getAttribute("href"),
-    actionNode.getAttribute("class"),
-    actionNode.getAttribute("id")
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-
-  return [
-    "다음",
-    "next",
-    "viewer",
-    "episode",
-    "chapter",
-    "회차",
-    "prev",
-    "이전"
-  ].some((token) => rawText.includes(token));
-}
-
-function scheduleTransientReveal(): void {
-  if (!isNovelpiaReadingPage(window.location.href)) {
+const readerReadyAttributeObserver = new MutationObserver(() => {
+  if (document.documentElement?.getAttribute(STICKY_READER_READY_ATTR) === "1") {
+    clearReaderMaskFailOpenTimer();
     return;
   }
 
-  transientRevealTimers.forEach((timerId) => {
-    window.clearTimeout(timerId);
-  });
-  transientRevealTimers.clear();
-  setReaderMaskReady(false);
-  ensureReaderShell();
-  ensureDynamicSiteStyle();
-
-  TRANSIENT_REVEAL_DELAYS.forEach((delay) => {
-    const timerId = window.setTimeout(() => {
-      transientRevealTimers.delete(timerId);
-      ensureReaderShell();
-      ensureDynamicSiteStyle();
-      setReaderMaskReady(true);
-    }, delay);
-    transientRevealTimers.add(timerId);
-  });
-}
+  scheduleReaderMaskFailOpen();
+});
 
 let preloadMaintenanceTimer = 0;
 let preloadMaintenanceQueued = false;
 let observerStarted = false;
+let nonVisualObserverStarted = false;
 
 const observer = new MutationObserver(() => {
   scheduleReaderPreloadMaintenance(80);
 });
+
+const nonVisualObserver = new MutationObserver((records) => {
+  records.forEach((record) => {
+    record.addedNodes.forEach((node) => {
+      if (node instanceof Element) {
+        suppressNonVisualElements(node);
+      }
+    });
+  });
+});
+
+function ensureNonVisualObserver(): void {
+  if (nonVisualObserverStarted || !(document.documentElement instanceof Node)) {
+    return;
+  }
+
+  nonVisualObserver.observe(document.documentElement, {
+    childList: true,
+    subtree: true
+  });
+  nonVisualObserverStarted = true;
+}
 
 function ensurePreloadObserver(): void {
   if (observerStarted) {
@@ -751,6 +785,7 @@ function ensurePreloadObserver(): void {
 }
 
 function runReaderPreloadMaintenance(): void {
+  ensureNonVisualObserver();
   ensurePreloadObserver();
   ensureReaderShell();
   syncReadyState();
@@ -773,6 +808,13 @@ function scheduleReaderPreloadMaintenance(delay = 80): void {
 }
 
 runReaderPreloadMaintenance();
+if (document.documentElement) {
+  readerReadyAttributeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: [STICKY_READER_READY_ATTR]
+  });
+}
+scheduleReaderMaskFailOpen();
 
 document.addEventListener("readystatechange", () => {
   scheduleReaderPreloadMaintenance(0);
@@ -789,12 +831,6 @@ window.addEventListener("load", () => {
 window.addEventListener("pageshow", () => {
   scheduleReaderPreloadMaintenance(0);
 });
-
-window.addEventListener("click", (event) => {
-  if (shouldTriggerTransientMask(event.target)) {
-    scheduleTransientReveal();
-  }
-}, true);
 
 window.setTimeout(() => {
   observer.disconnect();

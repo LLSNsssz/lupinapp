@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Reader release fixture</title>
+    <style>
+      script#tracking-list {
+        display: block !important;
+        visibility: visible !important;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Reader verification</h1>
+      <p>The script below must execute without exposing its source text.</p>
+      <script id="tracking-list">
+        window.__stickyReleaseFixtureExecuted = true;
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push({ event: "STICKY_SCRIPT_SOURCE_MUST_STAY_HIDDEN" });
+      </script>
+    </main>
+  </body>
+</html>

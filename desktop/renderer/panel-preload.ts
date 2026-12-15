@@ -1,24 +1,33 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
-  OverlayPanelOpenPayload,
-  OverlayPanelSettings
+  OverlayPanelRenderedPayload,
+  OverlayPanelRenderPayload,
+  OverlayPanelSettings,
+  OverlayPanelSettingsUpdatePayload
 } from "../types/sticky-desktop";
 
 type StickyOverlayPanelApi = {
-  close(): void;
-  updateSettings(settings: OverlayPanelSettings): void;
-  onOpen(listener: (payload: OverlayPanelOpenPayload) => void): () => void;
+  close(revision: number): void;
+  rendered(revision: number): void;
+  updateSettings(revision: number, settings: OverlayPanelSettings): void;
+  onOpen(listener: (payload: OverlayPanelRenderPayload) => void): () => void;
 };
 
 const stickyOverlayPanelApi: StickyOverlayPanelApi = {
-  close(): void {
-    ipcRenderer.send("overlay:request-close");
+  close(revision: number): void {
+    const payload: OverlayPanelRenderedPayload = { revision };
+    ipcRenderer.send("overlay:request-close", payload);
   },
-  updateSettings(settings: OverlayPanelSettings): void {
-    ipcRenderer.send("overlay:update-settings", settings);
+  rendered(revision: number): void {
+    const payload: OverlayPanelRenderedPayload = { revision };
+    ipcRenderer.send("overlay:rendered", payload);
   },
-  onOpen(listener: (payload: OverlayPanelOpenPayload) => void): () => void {
-    const handler = (_event: IpcRendererEvent, payload: OverlayPanelOpenPayload) => listener(payload);
+  updateSettings(revision: number, settings: OverlayPanelSettings): void {
+    const payload: OverlayPanelSettingsUpdatePayload = { revision, settings };
+    ipcRenderer.send("overlay:update-settings", payload);
+  },
+  onOpen(listener: (payload: OverlayPanelRenderPayload) => void): () => void {
+    const handler = (_event: IpcRendererEvent, payload: OverlayPanelRenderPayload) => listener(payload);
     ipcRenderer.on("overlay:open", handler);
     return () => ipcRenderer.removeListener("overlay:open", handler);
   }

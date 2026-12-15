@@ -1,6 +1,6 @@
 {
   "name": "sticky-lupin-desktop",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Compact memo-inspired desktop reader built with Electron.",
   "author": "GS002",
@@ -8,14 +8,17 @@
   "scripts": {
     "build:ts": "set \"PATH=%CD%\\\\.tools\\\\node-v25.8.1-win-x64;%PATH%\" && node node_modules/typescript/bin/tsc -p tsconfig.json",
     "typecheck": "set \"PATH=%CD%\\\\.tools\\\\node-v25.8.1-win-x64;%PATH%\" && node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
-    "start": "set \"PATH=%CD%\\\\.tools\\\\node-v25.8.1-win-x64;%PATH%\" && node node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/start-dev.js",
+    "start": "set \"PATH=%CD%\\\\.tools\\\\node-v25.8.1-win-x64;%PATH%\" && node scripts/start-dev.js",
+    "start:checked": "set \"PATH=%CD%\\\\.tools\\\\node-v25.8.1-win-x64;%PATH%\" && node node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/start-dev.js",
     "verify:release": "set \"PATH=%CD%\\\\.tools\\\\node-v25.8.1-win-x64;%PATH%\" && node node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/verify-release.js",
+    "verify:transitions": "set \"PATH=%CD%\\\\.tools\\\\node-v25.8.1-win-x64;%PATH%\" && node node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/verify-transitions.js",
     "dist:win": "set \"PATH=%CD%\\\\.tools\\\\node-v25.8.1-win-x64;%PATH%\" && node node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/verify-release.js && node node_modules/electron-builder/cli.js --win portable"
   },
   "devDependencies": {
     "@types/node": "^25.5.0",
     "electron": "^37.0.0",
     "electron-builder": "^26.0.12",
+    "resedit": "^1.7.2",
     "typescript": "^5.9.3"
   },
   "build": {
@@ -24,6 +27,7 @@
     "asar": true,
     "compression": "normal",
     "npmRebuild": false,
+    "afterPack": "scripts/edit-windows-executable.js",
     "directories": {
       "output": "release"
     },
@@ -39,6 +43,7 @@
     ],
     "win": {
       "icon": "assets/sticky-lupin.ico",
+      "signAndEditExecutable": false,
       "target": [
         "portable"
       ],
