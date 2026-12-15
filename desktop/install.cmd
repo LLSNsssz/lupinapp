@@ -6,4 +6,6 @@ if not exist "%NODE_DIR%\npm.cmd" (
   exit /b 1
 )
 set "PATH=%NODE_DIR%;%PATH%"
-call "%NODE_DIR%\npm.cmd" install
+call "%NODE_DIR%\npm.cmd" install || exit /b 1
+rem Electron 42+ no longer downloads its binary during npm install.
+node "%~dp0node_modules\electron\install.js"

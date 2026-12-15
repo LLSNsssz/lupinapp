@@ -143,6 +143,7 @@ async function sampleBackdropColor(bounds) {
         return null;
     }
     const size = source.thumbnail.getSize();
+    // Electron 43+ converts to sRGB by default, which is the space the CSS colours we paint are in.
     const bitmap = source.thumbnail.toBitmap();
     if (size.width < 2 || size.height < 2 || bitmap.length < size.width * size.height * 4) {
         return null;

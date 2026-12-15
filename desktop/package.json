@@ -16,8 +16,8 @@
   },
   "devDependencies": {
     "@types/node": "^25.5.0",
-    "electron": "^37.0.0",
-    "electron-builder": "^26.0.12",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "resedit": "^1.7.2",
     "typescript": "^5.9.3"
   },

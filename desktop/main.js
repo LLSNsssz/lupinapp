@@ -2036,7 +2036,12 @@ function handleClipboardWriteText(event, value) {
         appendStartupLog("verify-clipboard-write", { text: value });
         return;
     }
-    electron_1.clipboard.writeText(value);
+    // Since Electron 44 the clipboard follows the async W3C Clipboard API.
+    electron_1.clipboard.writeText(value).catch((error) => {
+        appendStartupLog("clipboard-write-failed", {
+            message: error instanceof Error ? error.message : String(error)
+        });
+    });
 }
 function handleStealthConfigure(event, value) {
     if (isMainShellSender(event)) {

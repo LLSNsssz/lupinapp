@@ -6,7 +6,8 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const DESKTOP_ROOT = path.resolve(__dirname, "..");
-const ELECTRON_PATH = path.join(DESKTOP_ROOT, "node_modules", "electron", "dist", "electron.exe");
+// Since Electron 42 npm install no longer fetches the binary; require("electron") downloads it on first use.
+const ELECTRON_PATH = require("electron");
 const RUNTIME_ROOT = path.join(DESKTOP_ROOT, ".runtime-transition-verify", String(process.pid));
 const FIXTURE_NAME = "release-reader-fixture.html";
 const POSITIONAL_ARGUMENTS = process.argv.slice(2).filter((argument) => !argument.startsWith("--"));

@@ -2584,7 +2584,12 @@ function handleClipboardWriteText(event: IpcMainEvent, value: unknown): void {
     appendStartupLog("verify-clipboard-write", { text: value });
     return;
   }
-  clipboard.writeText(value);
+  // Since Electron 44 the clipboard follows the async W3C Clipboard API.
+  clipboard.writeText(value).catch((error: unknown) => {
+    appendStartupLog("clipboard-write-failed", {
+      message: error instanceof Error ? error.message : String(error)
+    });
+  });
 }
 
 function handleStealthConfigure(event: IpcMainEvent, value: unknown): void {
