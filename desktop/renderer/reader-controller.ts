@@ -11,7 +11,12 @@ const readerState = {
 
 let readerBackendBound = false;
 let readerBoundsObserver: ResizeObserver | null = null;
-let readerModalOverlayActive = false;
+const readerVisualHoldReasons = new Set<string>();
+let readerVisualHoldPreviewActive = false;
+let readerVisualHoldPreviewDataUrl = "";
+let readerVisualHoldCapturePromise: Promise<boolean> | null = null;
+let readerVisualHoldGeneration = 0;
+let readerSurfaceDesiredVisible = false;
 type ReaderViewportRect = {
   x: number;
   y: number;
@@ -166,7 +171,7 @@ function getObscuringOverlayRects(stageRect: ReaderViewportRect): ReaderViewport
 }
 
 function computeReaderViewport(stageRect: ReaderViewportRect): ReaderViewportRect {
-  if (readerModalOverlayActive) {
+  if (isReaderVisualHoldActive()) {
     return stageRect;
   }
 
@@ -201,7 +206,7 @@ function computeReaderViewport(stageRect: ReaderViewportRect): ReaderViewportRec
 }
 
 function isReaderModalOverlayActive(): boolean {
-  return readerModalOverlayActive;
+  return isReaderVisualHoldActive();
 }
 
 function clearReaderModalOverlayPreview(): void {
@@ -215,50 +220,147 @@ function clearReaderModalOverlayPreview(): void {
   elements.stageCover.style.removeProperty("background-repeat");
 }
 
-async function activateReaderModalOverlay(): Promise<boolean> {
-  if (readerModalOverlayActive || !supportsNativeReaderBackend() || !elements.stageCover) {
-    return readerModalOverlayActive;
-  }
-
-  try {
-    const previewDataUrl = await window.stickyDesktop?.captureReaderPreview();
-    if (!previewDataUrl) {
-      return false;
-    }
-
-    readerModalOverlayActive = true;
-    document.body.classList.add("is-modal-overlay-active");
-    elements.stageCover.classList.remove("is-hidden");
-    elements.stageCover.style.backgroundImage = `url("${previewDataUrl}")`;
-    elements.stageCover.style.backgroundSize = "100% 100%";
-    elements.stageCover.style.backgroundPosition = "center top";
-    elements.stageCover.style.backgroundRepeat = "no-repeat";
-    elements.stagePlaceholder?.classList.add("is-hidden");
-    window.stickyDesktop?.setReaderVisible(false);
-    syncReaderBounds();
-    return true;
-  } catch (error) {
-    console.error(error);
-    clearReaderModalOverlayPreview();
-    readerModalOverlayActive = false;
-    document.body.classList.remove("is-modal-overlay-active");
-    return false;
-  }
-}
-
-function deactivateReaderModalOverlay(): void {
-  if (!readerModalOverlayActive) {
+function paintReaderVisualHoldPreview(previewDataUrl: string): void {
+  if (!elements.stageCover || !previewDataUrl) {
     return;
   }
 
-  readerModalOverlayActive = false;
+  readerVisualHoldPreviewActive = true;
+  readerVisualHoldPreviewDataUrl = previewDataUrl;
+  document.body.classList.add("is-modal-overlay-active");
+  elements.stageCover.classList.remove("is-hidden");
+  elements.stageCover.style.backgroundImage = 'url("' + previewDataUrl + '")';
+  elements.stageCover.style.backgroundSize = "100% 100%";
+  elements.stageCover.style.backgroundPosition = "center top";
+  elements.stageCover.style.backgroundRepeat = "no-repeat";
+  elements.stagePlaceholder?.classList.add("is-hidden");
+  window.stickyDesktop?.setReaderVisible(false);
+  syncReaderBounds();
+}
+
+function isReaderVisualHoldActive(): boolean {
+  return readerVisualHoldReasons.size > 0;
+}
+
+function captureReaderPreviewWithin(timeoutMs = 700): Promise<string | null> {
+  const captureTask = window.stickyDesktop?.captureReaderPreview();
+  if (!captureTask) {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    let completed = false;
+    const timerId = window.setTimeout(() => {
+      if (completed) {
+        return;
+      }
+
+      completed = true;
+      resolve(null);
+    }, timeoutMs);
+
+    captureTask.then(
+      (previewDataUrl) => {
+        if (completed) {
+          return;
+        }
+
+        completed = true;
+        window.clearTimeout(timerId);
+        resolve(previewDataUrl);
+      },
+      (error) => {
+        console.error(error);
+        if (completed) {
+          return;
+        }
+
+        completed = true;
+        window.clearTimeout(timerId);
+        resolve(null);
+      }
+    );
+  });
+}
+
+async function acquireReaderVisualHold(reason: string): Promise<boolean> {
+  const normalizedReason = String(reason || "transition");
+  readerVisualHoldReasons.add(normalizedReason);
+
+  if (!supportsNativeReaderBackend() || !elements.stageCover) {
+    return false;
+  }
+
+  if (readerVisualHoldPreviewActive) {
+    return true;
+  }
+
+  if (readerVisualHoldCapturePromise) {
+    return readerVisualHoldCapturePromise;
+  }
+
+  const generation = ++readerVisualHoldGeneration;
+  readerVisualHoldCapturePromise = (async () => {
+    try {
+      const previewDataUrl = await captureReaderPreviewWithin();
+      if (generation !== readerVisualHoldGeneration || !isReaderVisualHoldActive()) {
+        return false;
+      }
+
+      const usablePreview = previewDataUrl || readerVisualHoldPreviewDataUrl;
+      if (!usablePreview) {
+        return false;
+      }
+
+      paintReaderVisualHoldPreview(usablePreview);
+      return true;
+    } catch (error) {
+      console.error(error);
+      if (generation === readerVisualHoldGeneration && readerVisualHoldPreviewDataUrl && isReaderVisualHoldActive()) {
+        paintReaderVisualHoldPreview(readerVisualHoldPreviewDataUrl);
+        return true;
+      }
+      return false;
+    } finally {
+      if (generation === readerVisualHoldGeneration) {
+        readerVisualHoldCapturePromise = null;
+      }
+    }
+  })();
+
+  return readerVisualHoldCapturePromise;
+}
+
+function releaseReaderVisualHold(reason: string): void {
+  readerVisualHoldReasons.delete(String(reason || "transition"));
+  if (isReaderVisualHoldActive()) {
+    return;
+  }
+
+  readerVisualHoldGeneration += 1;
+  readerVisualHoldCapturePromise = null;
+  readerVisualHoldPreviewActive = false;
   document.body.classList.remove("is-modal-overlay-active");
   clearReaderModalOverlayPreview();
   if (!document.body.classList.contains("is-loading")) {
     elements.stageCover?.classList.add("is-hidden");
   }
-  window.stickyDesktop?.setReaderVisible(true);
+  if (readerSurfaceDesiredVisible) {
+    window.stickyDesktop?.setReaderVisible(true);
+  }
   syncReaderBounds();
+}
+
+async function ensureReaderSurfaceVisibleAfterTransition(): Promise<void> {
+  readerSurfaceDesiredVisible = true;
+  await new Promise<void>((resolve) => {
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+  });
+
+  if (!isReaderVisualHoldActive()) {
+    window.stickyDesktop?.setReaderVisible(true);
+    syncReaderBounds();
+  }
 }
 
 function syncReaderModalOverlayForPopups(): void {
@@ -268,13 +370,11 @@ function syncReaderModalOverlayForPopups(): void {
   );
 
   if (!popupOpen) {
-    deactivateReaderModalOverlay();
+    releaseReaderVisualHold("popup");
     return;
   }
 
-  if (!readerModalOverlayActive) {
-    void activateReaderModalOverlay();
-  }
+  void acquireReaderVisualHold("popup");
 }
 
 function syncReaderBounds(): void {
@@ -321,6 +421,52 @@ function startReaderController(): void {
   });
 }
 
+function waitForReaderBridgeTask<T>(
+  task: Promise<T> | undefined,
+  timeoutMs: number,
+  fallback: T,
+  label: string
+): Promise<T> {
+  if (!task) {
+    return Promise.resolve(fallback);
+  }
+
+  return new Promise((resolve) => {
+    let completed = false;
+    const timerId = window.setTimeout(() => {
+      if (completed) {
+        return;
+      }
+
+      completed = true;
+      console.warn(`${label} exceeded ${timeoutMs}ms; continuing with the visible page.`);
+      resolve(fallback);
+    }, timeoutMs);
+
+    task.then(
+      (value) => {
+        if (completed) {
+          return;
+        }
+
+        completed = true;
+        window.clearTimeout(timerId);
+        resolve(value);
+      },
+      (error) => {
+        console.error(error);
+        if (completed) {
+          return;
+        }
+
+        completed = true;
+        window.clearTimeout(timerId);
+        resolve(fallback);
+      }
+    );
+  });
+}
+
 const readerController: RendererReaderController = {
   isAttached(): boolean {
     if (!supportsNativeReaderBackend()) {
@@ -353,6 +499,11 @@ const readerController: RendererReaderController = {
 
   setVisible(visible: boolean): void {
     if (!supportsNativeReaderBackend()) {
+      return;
+    }
+
+    readerSurfaceDesiredVisible = Boolean(visible);
+    if (visible && isReaderVisualHoldActive()) {
       return;
     }
 
@@ -424,7 +575,12 @@ const readerController: RendererReaderController = {
       return null;
     }
 
-    return window.stickyDesktop?.insertReaderCSS(css) ?? null;
+    return waitForReaderBridgeTask(
+      window.stickyDesktop?.insertReaderCSS(css),
+      900,
+      null,
+      "Reader CSS insertion"
+    );
   },
 
   async removeInsertedCSS(key: string): Promise<void> {
@@ -432,7 +588,12 @@ const readerController: RendererReaderController = {
       return;
     }
 
-    await window.stickyDesktop?.removeReaderCSS(key);
+    await waitForReaderBridgeTask(
+      window.stickyDesktop?.removeReaderCSS(key),
+      600,
+      undefined,
+      "Reader CSS removal"
+    );
   },
 
   async executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T | null> {
@@ -440,6 +601,11 @@ const readerController: RendererReaderController = {
       return null;
     }
 
-    return window.stickyDesktop?.executeReaderJavaScript<T>(code, userGesture) ?? null;
+    return waitForReaderBridgeTask(
+      window.stickyDesktop?.executeReaderJavaScript<T>(code, userGesture),
+      1800,
+      null,
+      "Reader script execution"
+    );
   }
 };

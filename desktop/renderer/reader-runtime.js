@@ -1,4 +1,7 @@
 "use strict";
+function canCommitMemoModeTransition(guard) {
+    return guard?.isCurrent() ?? true;
+}
 let activeReaderLoadToken = 0;
 let preparedReaderLoadToken = -1;
 let finalizedReaderLoadToken = -1;
@@ -6,8 +9,15 @@ let revealedReaderLoadToken = -1;
 let ambientThemeSignature = "";
 let readerScrollbarCssKey = "";
 const pendingReaderRefreshTimers = new Set();
-const POST_LOAD_REFRESH_DELAYS = [80, 260, 1200];
+const POST_LOAD_REFRESH_DELAYS = [80, 700];
 const EARLY_REVEAL_DELAY = 32;
+const READER_FAIL_OPEN_DELAY = 1800;
+const READER_READY_REVISION_ATTR = "data-sticky-reader-ready-revision";
+let readerReadyRevision = 0;
+let readerFailOpenTimer = 0;
+let ambientThemeJob = Promise.resolve();
+let siteAdapterJob = Promise.resolve();
+const readerReloadWaiters = new Set();
 function shouldAdoptNovelpiaTypographyDefaults() {
     const settings = normalizeRendererSettings(state.settings);
     return (!settings.initializedFromNovelpia
@@ -49,6 +59,49 @@ function clearPendingReaderRefreshTimers() {
     });
     pendingReaderRefreshTimers.clear();
 }
+function clearReaderFailOpenTimer() {
+    window.clearTimeout(readerFailOpenTimer);
+    readerFailOpenTimer = 0;
+}
+function settleReaderReloadWaiters(loadToken, settled) {
+    readerReloadWaiters.forEach((waiter) => {
+        if (loadToken < waiter.minimumLoadToken) {
+            return;
+        }
+        window.clearTimeout(waiter.timerId);
+        readerReloadWaiters.delete(waiter);
+        waiter.resolve(settled);
+    });
+}
+function waitForReaderReloadCompletion(timeoutMs = 10000) {
+    const minimumLoadToken = activeReaderLoadToken + 1;
+    return new Promise((resolve) => {
+        const waiter = {
+            minimumLoadToken,
+            timerId: 0,
+            resolve
+        };
+        waiter.timerId = window.setTimeout(() => {
+            readerReloadWaiters.delete(waiter);
+            resolve(false);
+        }, Math.max(250, timeoutMs));
+        readerReloadWaiters.add(waiter);
+    });
+}
+function scheduleReaderFailOpen(loadToken) {
+    clearReaderFailOpenTimer();
+    readerFailOpenTimer = window.setTimeout(() => {
+        readerFailOpenTimer = 0;
+        if (loadToken !== activeReaderLoadToken || revealedReaderLoadToken === loadToken) {
+            return;
+        }
+        void setReaderReadyState(true);
+        readerController.setVisible(true);
+        setLoading(false);
+        setStatus("Page is still loading");
+        settleReaderReloadWaiters(loadToken, false);
+    }, READER_FAIL_OPEN_DELAY);
+}
 function beginBlockingReaderLoading(loadToken) {
     if (loadToken !== activeReaderLoadToken) {
         return;
@@ -76,6 +129,7 @@ function scheduleReaderLoadingIndicator(loadToken, targetUrl) {
         return;
     }
     beginBlockingReaderLoading(loadToken);
+    scheduleReaderFailOpen(loadToken);
 }
 async function captureNovelpiaTypographyPreset() {
     const currentUrl = readerController.getURL() || state.currentUrl;
@@ -152,9 +206,10 @@ function scheduleReaderSurfaceRefreshes(loadToken, syncState) {
             if (loadToken !== activeReaderLoadToken || !readerController.isAttached()) {
                 return;
             }
-            const revealed = await revealReaderSurface(loadToken, syncState, {
-                forceAdapter: true
-            });
+            // Site adapters install their own MutationObservers on the first pass.
+            // Re-running a full DOM walk for every title/navigation event delays the
+            // first visible paint without adding any new behavior.
+            const revealed = await revealReaderSurface(loadToken, syncState);
             if (revealed && syncState) {
                 setStatus("Ready");
             }
@@ -166,6 +221,7 @@ async function setReaderReadyState(isReady) {
     if (!readerController.isAttached()) {
         return;
     }
+    const revision = ++readerReadyRevision;
     try {
         await readerController.executeJavaScript(`
       (() => {
@@ -173,12 +229,14 @@ async function setReaderReadyState(isReady) {
           return false;
         }
 
-        if (${isReady ? "true" : "false"}) {
-          document.documentElement.setAttribute("data-sticky-reader-ready", "1");
-        } else {
-          document.documentElement.setAttribute("data-sticky-reader-ready", "0");
+        const nextRevision = ${revision};
+        const currentRevision = Number(document.documentElement.getAttribute("${READER_READY_REVISION_ATTR}") || "0");
+        if (Number.isFinite(currentRevision) && currentRevision > nextRevision) {
+          return false;
         }
 
+        document.documentElement.setAttribute("${READER_READY_REVISION_ATTR}", String(nextRevision));
+        document.documentElement.setAttribute("data-sticky-reader-ready", ${isReady ? '"1"' : '"0"'});
         return true;
       })();
     `, false);
@@ -194,18 +252,15 @@ async function revealReaderSurface(loadToken, syncState, options = {}) {
     }
     if (syncState) {
         syncNavigationState();
-        if (state.simplifyEnabled && finalizedReaderLoadToken !== loadToken) {
-            await applySimplifyMode();
-            if (loadToken !== activeReaderLoadToken) {
-                return false;
-            }
-        }
         finalizedReaderLoadToken = loadToken;
     }
     if (loadToken !== activeReaderLoadToken) {
         return false;
     }
     await setReaderReadyState(true);
+    if (loadToken !== activeReaderLoadToken) {
+        return false;
+    }
     readerController.setVisible(true);
     revealedReaderLoadToken = loadToken;
     setLoading(false);
@@ -218,11 +273,14 @@ async function prepareReaderSurface(loadToken, options = {}) {
     }
     const currentUrl = readerController.getURL() || state.currentUrl;
     const applySiteAdapter = shouldApplySiteAdapter(currentUrl);
+    const blockOnSiteAdapter = shouldBlockOnSiteAdapter(currentUrl) || Boolean(options.forceAdapter);
     const preparationTasks = [];
     if (preparedReaderLoadToken !== loadToken || options.forceAmbient) {
         preparationTasks.push(applyAmbientPageTheme());
     }
-    if ((preparedReaderLoadToken !== loadToken || options.forceAdapter) && (applySiteAdapter || options.forceAdapter)) {
+    if (blockOnSiteAdapter
+        && (preparedReaderLoadToken !== loadToken || options.forceAdapter)
+        && (applySiteAdapter || options.forceAdapter)) {
         preparationTasks.push(applySiteDomAdapter());
     }
     if (preparedReaderLoadToken !== loadToken || options.forceScrollbars) {
@@ -237,7 +295,7 @@ async function prepareReaderSurface(loadToken, options = {}) {
     preparedReaderLoadToken = loadToken;
     return true;
 }
-async function applySiteDomAdapter() {
+async function applySiteDomAdapterNow() {
     if (!readerController.isAttached()) {
         return;
     }
@@ -253,25 +311,48 @@ async function applySiteDomAdapter() {
         console.error(error);
     }
 }
+function applySiteDomAdapter() {
+    const nextJob = siteAdapterJob
+        .catch(() => undefined)
+        .then(() => applySiteDomAdapterNow());
+    siteAdapterJob = nextJob;
+    return nextJob;
+}
 function attachReaderEvents() {
     if (!readerController.isAttached()) {
         return;
     }
     readerController.addEventListener("dom-ready", async () => {
         const loadToken = activeReaderLoadToken;
-        const prepared = await prepareReaderSurface(loadToken);
-        if (prepared) {
-            setStatus("Preparing reading surface");
-            window.setTimeout(async () => {
-                if (loadToken !== activeReaderLoadToken || revealedReaderLoadToken === loadToken) {
+        const currentUrl = readerController.getURL() || state.currentUrl;
+        const blockOnSiteAdapter = shouldBlockOnSiteAdapter(currentUrl);
+        const prepared = await prepareReaderSurface(loadToken, {
+            forceAdapter: blockOnSiteAdapter
+        });
+        if (!prepared) {
+            return;
+        }
+        setStatus("Preparing reading surface");
+        window.setTimeout(async () => {
+            if (loadToken !== activeReaderLoadToken) {
+                return;
+            }
+            if (revealedReaderLoadToken !== loadToken) {
+                const revealed = await revealReaderSurface(loadToken, false);
+                if (!revealed) {
                     return;
                 }
-                const revealed = await revealReaderSurface(loadToken, false);
-                if (revealed) {
-                    setStatus("Preparing reading surface");
-                }
-            }, EARLY_REVEAL_DELAY);
-        }
+                setStatus("Preparing reading surface");
+            }
+            settleReaderReloadWaiters(loadToken, true);
+            if (shouldApplySiteAdapter(currentUrl) && !blockOnSiteAdapter) {
+                window.setTimeout(() => {
+                    if (loadToken === activeReaderLoadToken) {
+                        void applySiteDomAdapter();
+                    }
+                }, 80);
+            }
+        }, EARLY_REVEAL_DELAY);
     });
     readerController.addEventListener("did-start-loading", (event) => {
         activeReaderLoadToken += 1;
@@ -281,15 +362,25 @@ function attachReaderEvents() {
         ambientThemeSignature = "";
         readerScrollbarCssKey = "";
         clearPendingReaderRefreshTimers();
-        void setReaderReadyState(false);
+        clearReaderFailOpenTimer();
         const targetUrl = event?.url || readerController.getURL() || state.currentUrl;
-        scheduleReaderLoadingIndicator(activeReaderLoadToken, targetUrl);
+        if (shouldUseBlockingLoadingForNavigation(targetUrl)) {
+            void setReaderReadyState(false);
+            scheduleReaderLoadingIndicator(activeReaderLoadToken, targetUrl);
+            return;
+        }
+        scheduleReaderFailOpen(activeReaderLoadToken);
+        window.clearTimeout(loadingFallbackTimer);
+        setLoading(false);
+        readerController.setVisible(true);
     });
     readerController.addEventListener("did-stop-loading", async () => {
         const loadToken = activeReaderLoadToken;
         window.clearTimeout(loadingFallbackTimer);
         const revealed = await revealReaderSurface(loadToken, true);
         if (revealed) {
+            clearReaderFailOpenTimer();
+            settleReaderReloadWaiters(loadToken, true);
             setStatus("Ready");
             scheduleReaderSurfaceRefreshes(loadToken, true);
             window.setTimeout(() => {
@@ -316,12 +407,14 @@ function attachReaderEvents() {
         scheduleReaderSurfaceRefreshes(activeReaderLoadToken, false);
     });
     readerController.addEventListener("did-fail-load", () => {
+        const loadToken = activeReaderLoadToken;
         clearPendingReaderRefreshTimers();
         window.clearTimeout(loadingFallbackTimer);
-        void setReaderReadyState(false);
-        readerController.setVisible(false);
-        setLoading(true);
-        setStageNotice("Error", "Page could not load", "Check the site URL or try another preset.");
+        clearReaderFailOpenTimer();
+        void setReaderReadyState(true);
+        readerController.setVisible(true);
+        setLoading(false);
+        settleReaderReloadWaiters(loadToken, false);
         setStatus("Could not load the requested page");
     });
 }
@@ -337,28 +430,54 @@ function queueInitialNavigation() {
         }
     });
 }
-async function applySimplifyMode() {
+async function applySimplifyMode(guard) {
+    if (!canCommitMemoModeTransition(guard)) {
+        return false;
+    }
     if (!readerController.isAttached()) {
-        return;
+        return true;
     }
     state.simplifyEnabled = true;
     persistScalar(STORAGE_KEYS.simplifyEnabled, "true");
     updateSimplifyButton();
     try {
         await applyAmbientPageTheme();
+        if (!canCommitMemoModeTransition(guard)) {
+            return false;
+        }
         await applySiteDomAdapter();
+        if (!canCommitMemoModeTransition(guard)) {
+            return false;
+        }
         await hideReaderScrollbars();
+        if (!canCommitMemoModeTransition(guard)) {
+            return false;
+        }
         setStatus("Memo mode enabled");
+        return true;
     }
     catch (error) {
         console.error(error);
+        const canReflectFailure = canCommitMemoModeTransition(guard);
+        guard?.expire();
+        if (!canReflectFailure) {
+            return false;
+        }
         state.simplifyEnabled = false;
         persistScalar(STORAGE_KEYS.simplifyEnabled, "false");
         updateSimplifyButton();
         setStatus("Could not enable memo mode");
+        return false;
     }
 }
-async function applyAmbientPageTheme() {
+function applyAmbientPageTheme() {
+    const nextJob = ambientThemeJob
+        .catch(() => undefined)
+        .then(() => applyAmbientPageThemeNow());
+    ambientThemeJob = nextJob;
+    return nextJob;
+}
+async function applyAmbientPageThemeNow() {
     if (!readerController.isAttached()) {
         return;
     }
@@ -445,8 +564,8 @@ async function applyAmbientPageTheme() {
         if (catalogThemePage && !authPage) {
             state.ambientThemeKey = (await readerController.insertCSS(`
         html, body {
-          background: #f6efb6 !important;
-          color: #231f15 !important;
+          background: var(--sticky-paper, #f6efb6) !important;
+          color: var(--sticky-ink, #231f15) !important;
           scrollbar-width: none !important;
         }
 
@@ -470,8 +589,8 @@ async function applyAmbientPageTheme() {
         if (minimalThemePage && !authPage) {
             state.ambientThemeKey = (await readerController.insertCSS(`
         html, body {
-          background: #f6efb6 !important;
-          color: #231f15 !important;
+          background: var(--sticky-paper, #f6efb6) !important;
+          color: var(--sticky-ink, #231f15) !important;
           scrollbar-width: none !important;
         }
 
@@ -506,8 +625,8 @@ async function applyAmbientPageTheme() {
         [id*='container'],
         [class*='content'],
         [id*='content'] {
-          background-color: #f6efb6 !important;
-          color: #231f15 !important;
+          background-color: var(--sticky-paper, #f6efb6) !important;
+          color: var(--sticky-ink, #231f15) !important;
         }
 
         img,
@@ -553,8 +672,8 @@ async function applyAmbientPageTheme() {
         }
         state.ambientThemeKey = (await readerController.insertCSS(authPage ? `
       html, body {
-        background: #f6efb6 !important;
-        color: #231f15 !important;
+        background: var(--sticky-paper, #f6efb6) !important;
+        color: var(--sticky-ink, #231f15) !important;
         scrollbar-width: none !important;
       }
 
@@ -576,8 +695,8 @@ async function applyAmbientPageTheme() {
       ${modalSafetyCss}
     ` : `
       html, body {
-        background: #f6efb6 !important;
-        color: #231f15 !important;
+        background: var(--sticky-paper, #f6efb6) !important;
+        color: var(--sticky-ink, #231f15) !important;
         scrollbar-width: none !important;
       }
 
@@ -657,8 +776,8 @@ async function applyAmbientPageTheme() {
       a,
       strong,
       em {
-        color: #231f15 !important;
-        border-color: rgba(120, 109, 36, 0.24) !important;
+        color: var(--sticky-ink, #231f15) !important;
+        border-color: rgba(var(--sticky-line-rgb, 120, 109, 36), 0.24) !important;
       }
 
       body,
@@ -672,7 +791,7 @@ async function applyAmbientPageTheme() {
       tr,
       td,
       th {
-        background-color: #f6efb6 !important;
+        background-color: var(--sticky-paper, #f6efb6) !important;
         background-image: none !important;
       }
 
@@ -822,9 +941,9 @@ function buildSimplifyScript(typography) {
           <style>
             :root {
               color-scheme: light;
-              --paper: #f6efb6;
-              --ink: #302816;
-              --ink-soft: #62543f;
+              --paper: var(--sticky-paper, #f6efb6);
+              --ink: var(--sticky-ink, #302816);
+              --ink-soft: var(--sticky-ink-soft, #62543f);
             }
             * { box-sizing: border-box; }
             body {

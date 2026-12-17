@@ -4,9 +4,9 @@ Compact Electron desktop reader with a memo-inspired single-pane shell and an em
 
 ## Release
 
-- Current version: `0.4.0`
+- Current version: `0.4.3`
 - Windows portable build output:
-- `release\Sticky Lupin Reader-0.4.0-windows.exe`
+- `release\Sticky Lupin Reader-0.4.3-windows.exe`
 - Unpacked app output:
   - `release\win-unpacked\`
 
@@ -27,6 +27,12 @@ Compact Electron desktop reader with a memo-inspired single-pane shell and an em
 
 - `0.4.0` release checklist:
   - `docs/roadmap-0.4.md`
+- `0.4.1` Windows 11 recovery release:
+  - `docs/release-0.4.1.md`
+- `0.4.2` hidden-source rendering fix:
+  - `docs/release-0.4.2.md`
+- `0.4.3` login-session persistence fix:
+  - `docs/release-0.4.3.md`
 
 ## Shortcuts
 
@@ -139,10 +145,15 @@ desktop/
   - generated browser scripts:
     - `renderer/app.js`
     - `renderer/reader-runtime.js`
-- `npm start` and `release.cmd` both run `npm run build:ts` first.
+- `npm start` launches the already-built JavaScript immediately for faster local startup.
+- After TypeScript edits, use `npm run start:checked` to compile before launching.
+- `release.cmd` still performs the full build and verification before packaging.
 - `release.cmd` now runs `npm run verify:release` before packaging.
 - The app uses the persistent reader partition `persist:sticky-lupin-reader`.
 - Dev session data, caches, and logs are redirected into `.runtime/`.
-- Release verification uses a separate temporary runtime root in `.runtime-release-verify/`.
-- Portable release data is stored next to the exe in `StickyLupinReader-data\`.
+- Release verification uses a fresh Windows temporary runtime root and validates the rendered shell.
+- Packaged app data is stored in `%LOCALAPPDATA%\StickyLupinReader\` so Chromium can apply Windows sandbox permissions reliably.
+- Existing portable data from `StickyLupinReader-data\` is migrated on first launch without copying disposable caches.
+- If a Windows update invalidates Chromium's encrypted profile key, unreadable credentials are backed up under `profile-recovery\` and regenerated. Site login is required again, while reader settings and history remain available.
+- Windows builds use software rendering by default to avoid blank-window regressions after graphics-driver changes. Set `STICKY_ENABLE_GPU=1` only for troubleshooting.
 - App and packaged release now use `assets/sticky-lupin.ico`.

@@ -1,6 +1,25 @@
-import type { ReaderEventPayload, ShortcutCommand, WindowStateSnapshot } from "./sticky-desktop";
+import type {
+  ReaderEventPayload,
+  ReadingPositionRecord,
+  ShortcutCommand,
+  StealthAutoHide,
+  StealthDisguiseSkin,
+  StealthMode,
+  StealthPalette,
+  StealthSettings,
+  StealthStatePayload,
+  WindowStateSnapshot
+} from "./sticky-desktop";
 
 declare global {
+  type RendererStealthSettings = StealthSettings;
+  type RendererStealthPalette = StealthPalette;
+  type RendererStealthMode = StealthMode;
+  type RendererStealthAutoHide = StealthAutoHide;
+  type RendererDisguiseSkin = StealthDisguiseSkin;
+  type RendererStealthState = StealthStatePayload;
+  type RendererReadingPosition = ReadingPositionRecord;
+
   type RendererBookmarkRecord = {
     id: string;
     name: string;

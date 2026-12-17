@@ -6,7 +6,14 @@ import type {
   OverlayPanelStatePayload,
   ReaderBoundsPayload,
   ReaderEventPayload,
+  ReadingPositionRecord,
+  RendererReadyPayload,
   ShortcutCommand,
+  StartupStatus,
+  StealthDisguiseWindowPayload,
+  StealthMode,
+  StealthSettings,
+  StealthStatePayload,
   StickyDesktopApi,
   WindowStateSnapshot
 } from "./types/sticky-desktop";
@@ -14,6 +21,12 @@ import type {
 const stickyDesktopApi: StickyDesktopApi = {
   platform: process.platform,
   appVersion: packageJson.version,
+  reportRendererReady(payload: RendererReadyPayload): void {
+    ipcRenderer.send("app:renderer-ready", payload);
+  },
+  async getStartupStatus(): Promise<StartupStatus> {
+    return ipcRenderer.invoke("app:get-startup-status");
+  },
   minimizeWindow() {
     ipcRenderer.send("window:minimize");
   },
@@ -104,6 +117,42 @@ const stickyDesktopApi: StickyDesktopApi = {
     const handler = (_event: IpcRendererEvent, value: OverlayPanelStatePayload) => listener(value);
     ipcRenderer.on("overlay:state", handler);
     return () => ipcRenderer.removeListener("overlay:state", handler);
+  },
+  configureStealth(settings: StealthSettings): void {
+    ipcRenderer.send("stealth:configure", settings);
+  },
+  setStealthMode(mode: StealthMode): void {
+    ipcRenderer.send("stealth:set-mode", mode);
+  },
+  setDisguiseWindow(payload: StealthDisguiseWindowPayload): void {
+    ipcRenderer.send("stealth:set-disguise-window", payload);
+  },
+  async getStealthState(): Promise<StealthStatePayload> {
+    return ipcRenderer.invoke("stealth:get-state");
+  },
+  onStealthState(listener: (value: StealthStatePayload) => void): () => void {
+    const handler = (_event: IpcRendererEvent, value: StealthStatePayload) => listener(value);
+    ipcRenderer.on("stealth:state", handler);
+    return () => ipcRenderer.removeListener("stealth:state", handler);
+  },
+  onOverlayStealthUpdate(listener: (value: StealthSettings) => void): () => void {
+    const handler = (_event: IpcRendererEvent, value: StealthSettings) => listener(value);
+    ipcRenderer.on("overlay:stealth-update", handler);
+    return () => ipcRenderer.removeListener("overlay:stealth-update", handler);
+  },
+  async getReadingPosition(includeLatest = false): Promise<ReadingPositionRecord | null> {
+    return ipcRenderer.invoke("reading:get-current", includeLatest);
+  },
+  onReadingPosition(listener: (value: ReadingPositionRecord) => void): () => void {
+    const handler = (_event: IpcRendererEvent, value: ReadingPositionRecord) => listener(value);
+    ipcRenderer.on("reading:position", handler);
+    return () => ipcRenderer.removeListener("reading:position", handler);
+  },
+  copyText(text: string): void {
+    ipcRenderer.send("clipboard:write-text", text);
+  },
+  debugStealth(payload: unknown): void {
+    ipcRenderer.send("stealth:debug", payload);
   }
 };
 

@@ -13,7 +13,14 @@
 
         <header class="browser-toolbar">
           <div class="drag-strip" aria-hidden="true"></div>
-          <button id="title-hit-area" class="title-hit-area" type="button" aria-label="Toggle fold"></button>
+          <button id="title-hit-area" class="title-hit-area" type="button" aria-label="Toggle fold">
+            <svg class="title-icon" viewBox="50 36 176 184" fill="currentColor" aria-hidden="true" focusable="false">
+              <rect x="70" y="52" width="34" height="152"></rect>
+              <rect x="70" y="170" width="112" height="34"></rect>
+              <polygon points="120,58 156,58 208,110 172,110"></polygon>
+            </svg>
+            <span class="title-copy">Sticky Lupin</span>
+          </button>
 
           <div class="window-dots">
             <button id="toggle-settings" class="window-dot icon-dot" type="button" aria-label="Open display settings" title="Display settings">&#9881;</button>
@@ -151,6 +158,26 @@
               <span>Reader DevTools + overlay debug</span>
               <kbd>Ctrl+Alt+D</kbd>
             </div>
+            <div class="help-shortcut-row">
+              <span>Disguise screen</span>
+              <kbd>Ctrl+Shift+E</kbd>
+            </div>
+            <div class="help-shortcut-row">
+              <span>One-line ticker</span>
+              <kbd>Ctrl+Shift+T</kbd>
+            </div>
+            <div class="help-shortcut-row">
+              <span>Camouflage colour</span>
+              <kbd>Ctrl+Shift+C</kbd>
+            </div>
+            <div class="help-shortcut-row">
+              <span>Auto hide (off / cover / fold)</span>
+              <kbd>Ctrl+Shift+H</kbd>
+            </div>
+            <div class="help-shortcut-row">
+              <span>Reading position for phone (copy + QR)</span>
+              <kbd>Ctrl+Shift+S</kbd>
+            </div>
           </div>
 
           <details class="help-site-section">
@@ -234,6 +261,9 @@
     <script src="./site-actions.js"></script>
     <script src="./window-drag.js"></script>
     <script src="./reader-runtime.js"></script>
+    <script src="./stealth.js"></script>
+    <script src="./qr-code.js"></script>
+    <script src="./reading-handoff.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

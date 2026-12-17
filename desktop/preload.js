@@ -8,6 +8,12 @@ const package_json_1 = __importDefault(require("./package.json"));
 const stickyDesktopApi = {
     platform: process.platform,
     appVersion: package_json_1.default.version,
+    reportRendererReady(payload) {
+        electron_1.ipcRenderer.send("app:renderer-ready", payload);
+    },
+    async getStartupStatus() {
+        return electron_1.ipcRenderer.invoke("app:get-startup-status");
+    },
     minimizeWindow() {
         electron_1.ipcRenderer.send("window:minimize");
     },
@@ -98,6 +104,42 @@ const stickyDesktopApi = {
         const handler = (_event, value) => listener(value);
         electron_1.ipcRenderer.on("overlay:state", handler);
         return () => electron_1.ipcRenderer.removeListener("overlay:state", handler);
+    },
+    configureStealth(settings) {
+        electron_1.ipcRenderer.send("stealth:configure", settings);
+    },
+    setStealthMode(mode) {
+        electron_1.ipcRenderer.send("stealth:set-mode", mode);
+    },
+    setDisguiseWindow(payload) {
+        electron_1.ipcRenderer.send("stealth:set-disguise-window", payload);
+    },
+    async getStealthState() {
+        return electron_1.ipcRenderer.invoke("stealth:get-state");
+    },
+    onStealthState(listener) {
+        const handler = (_event, value) => listener(value);
+        electron_1.ipcRenderer.on("stealth:state", handler);
+        return () => electron_1.ipcRenderer.removeListener("stealth:state", handler);
+    },
+    onOverlayStealthUpdate(listener) {
+        const handler = (_event, value) => listener(value);
+        electron_1.ipcRenderer.on("overlay:stealth-update", handler);
+        return () => electron_1.ipcRenderer.removeListener("overlay:stealth-update", handler);
+    },
+    async getReadingPosition(includeLatest = false) {
+        return electron_1.ipcRenderer.invoke("reading:get-current", includeLatest);
+    },
+    onReadingPosition(listener) {
+        const handler = (_event, value) => listener(value);
+        electron_1.ipcRenderer.on("reading:position", handler);
+        return () => electron_1.ipcRenderer.removeListener("reading:position", handler);
+    },
+    copyText(text) {
+        electron_1.ipcRenderer.send("clipboard:write-text", text);
+    },
+    debugStealth(payload) {
+        electron_1.ipcRenderer.send("stealth:debug", payload);
     }
 };
 electron_1.contextBridge.exposeInMainWorld("stickyDesktop", stickyDesktopApi);

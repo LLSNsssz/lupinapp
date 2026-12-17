@@ -43,6 +43,16 @@ let activeDrawer: RendererDrawerName = "";
 let activeOverlayPanelKind: "" | "settings" | "help" = "";
 let siteSwitchToastTimer = 0;
 let loadingFallbackTimer = 0;
+let requestedSimplifyEnabled = state.simplifyEnabled;
+let memoModeIntentRevision = 0;
+let appliedMemoModeIntentRevision = 0;
+let memoModeTransitionGeneration = 0;
+let activeMemoModeTransitionGuard: MemoModeTransitionGuard | null = null;
+let memoModeTransitionPromise: Promise<void> | null = null;
+let settingsRefreshTimer = 0;
+let settingsRefreshRequested = false;
+let settingsRefreshPromise: Promise<void> | null = null;
+let overlayPanelToggleQueue: Promise<void> = Promise.resolve();
 const windowDrag: {
   active: boolean;
   pointerId: number | null;
@@ -111,7 +121,57 @@ function initialize(): void {
   hydrateWindowState();
   hydrateShortcutCommands();
   hydrateOverlayPanelBridge();
+  initializeStealth();
+  initializeReadingHandoff();
   queueInitialNavigation();
+  void hydrateStartupStatus();
+  scheduleRendererReadyReport();
+}
+
+function scheduleRendererReadyReport(): void {
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      const stageRect = elements.browserStage?.getBoundingClientRect();
+      window.stickyDesktop?.reportRendererReady({
+        shellElementCount: document.querySelectorAll(".compact-shell, .browser-toolbar, .browser-stage").length,
+        stageWidth: Math.round(stageRect?.width ?? 0),
+        stageHeight: Math.round(stageRect?.height ?? 0)
+      });
+    });
+  });
+}
+
+async function hydrateStartupStatus(): Promise<void> {
+  if (!window.stickyDesktop?.getStartupStatus) {
+    return;
+  }
+
+  try {
+    const startupStatus = await window.stickyDesktop.getStartupStatus();
+    if (startupStatus.profileRecovered) {
+      showStartupNotice("WINDOWS RECOVERY", "Saved reading data was kept. Please sign in to each site again.", 9000);
+      return;
+    }
+
+    if (startupStatus.legacyDataMigrated) {
+      showStartupNotice("DATA MOVED", "Reader data is now stored in the Windows local app folder.", 6000);
+    }
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function showStartupNotice(title: string, message: string, durationMs: number): void {
+  if (!elements.siteSwitchToast) {
+    return;
+  }
+
+  window.clearTimeout(siteSwitchToastTimer);
+  elements.siteSwitchToast.innerHTML = `<strong>${escapeHtml(title)}</strong><span>${escapeHtml(message)}</span>`;
+  elements.siteSwitchToast.classList.remove("is-hidden");
+  siteSwitchToastTimer = window.setTimeout(() => {
+    elements.siteSwitchToast?.classList.add("is-hidden");
+  }, durationMs);
 }
 
 function queryElement<T extends Element>(selector: string): T | null {
@@ -164,28 +224,175 @@ function cacheElements(): void {
   elements.fontFamilyPreset = queryElement<HTMLSelectElement>("#font-family-preset");
 }
 
+function waitForRendererPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => resolve());
+    });
+  });
+}
+
+function waitForBoundedReaderTask<T>(
+  task: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+  label: string,
+  expire?: () => void
+): Promise<T> {
+  return new Promise((resolve) => {
+    let completed = false;
+    const timerId = window.setTimeout(() => {
+      if (completed) {
+        return;
+      }
+
+      completed = true;
+      expire?.();
+      console.warn(`${label} exceeded ${timeoutMs}ms; restoring the last visible frame.`);
+      resolve(fallback);
+    }, timeoutMs);
+
+    task.then(
+      (value) => {
+        if (completed) {
+          return;
+        }
+
+        completed = true;
+        window.clearTimeout(timerId);
+        resolve(value);
+      },
+      (error) => {
+        console.error(error);
+        if (completed) {
+          return;
+        }
+
+        completed = true;
+        expire?.();
+        window.clearTimeout(timerId);
+        resolve(fallback);
+      }
+    );
+  });
+}
+
+async function flushSettingsReaderRefreshes(): Promise<void> {
+  if (settingsRefreshPromise) {
+    return settingsRefreshPromise;
+  }
+
+  settingsRefreshPromise = (async () => {
+    try {
+      await acquireReaderVisualHold("settings-refresh");
+      while (settingsRefreshRequested) {
+        settingsRefreshRequested = false;
+
+        if (memoModeTransitionPromise) {
+          await memoModeTransitionPromise;
+        }
+
+        if (!readerController.isAttached()) {
+          continue;
+        }
+
+        if (state.simplifyEnabled) {
+          const applied = await waitForBoundedReaderTask(
+            applySimplifyMode(),
+            4000,
+            true,
+            "Settings memo refresh"
+          );
+          if (!applied) {
+            requestedSimplifyEnabled = state.simplifyEnabled;
+          }
+        } else {
+          await waitForBoundedReaderTask(
+            (async () => {
+              await applyAmbientPageTheme();
+              await applySiteDomAdapter();
+            })(),
+            4000,
+            undefined,
+            "Settings web refresh"
+          );
+        }
+
+        await ensureReaderSurfaceVisibleAfterTransition();
+      }
+    } finally {
+      releaseReaderVisualHold("settings-refresh");
+    }
+  })();
+
+  try {
+    await settingsRefreshPromise;
+  } finally {
+    settingsRefreshPromise = null;
+    if (settingsRefreshRequested) {
+      window.clearTimeout(settingsRefreshTimer);
+      settingsRefreshTimer = window.setTimeout(() => {
+        settingsRefreshTimer = 0;
+        void flushSettingsReaderRefreshes();
+      }, 0);
+    }
+  }
+}
+
+function scheduleSettingsReaderRefresh(): void {
+  settingsRefreshRequested = true;
+  window.clearTimeout(settingsRefreshTimer);
+  settingsRefreshTimer = window.setTimeout(() => {
+    settingsRefreshTimer = 0;
+    void flushSettingsReaderRefreshes();
+  }, 90);
+}
+
 async function persistSettingsAndRefresh(): Promise<void> {
   state.settings = normalizeRendererSettings(state.settings);
   applySettings();
   persistJson(STORAGE_KEYS.settings, state.settings);
+  scheduleSettingsReaderRefresh();
+}
+function createMemoModeTransitionGuard(revision: number): MemoModeTransitionGuard {
+  const generation = ++memoModeTransitionGeneration;
+  let expired = false;
+  let guard: MemoModeTransitionGuard;
 
-  if (state.simplifyEnabled) {
-    await applySimplifyMode();
-    return;
-  }
-
-  if (!readerController.isAttached()) {
-    return;
-  }
-
-  await applyAmbientPageTheme();
-  await applySiteDomAdapter();
+  guard = {
+    revision,
+    generation,
+    get expired(): boolean {
+      return expired;
+    },
+    isCurrent: () => (
+      !expired
+      && activeMemoModeTransitionGuard === guard
+      && memoModeIntentRevision === revision
+      && memoModeTransitionGeneration === generation
+    ),
+    expire: () => {
+      expired = true;
+    }
+  };
+  activeMemoModeTransitionGuard = guard;
+  return guard;
 }
 
-async function setMemoModeEnabled(isEnabled: boolean): Promise<void> {
-  if (state.simplifyEnabled === isEnabled) {
-    updateSimplifyButton();
-    return;
+function expireMemoModeTransitionGuard(guard?: MemoModeTransitionGuard | null): void {
+  guard?.expire();
+  if (guard && activeMemoModeTransitionGuard === guard) {
+    activeMemoModeTransitionGuard = null;
+  }
+}
+
+
+async function commitMemoModeTarget(
+  isEnabled: boolean,
+  guard?: MemoModeTransitionGuard
+): Promise<boolean> {
+  if (!canCommitMemoModeTransition(guard)) {
+    return false;
   }
 
   state.simplifyEnabled = isEnabled;
@@ -193,20 +400,95 @@ async function setMemoModeEnabled(isEnabled: boolean): Promise<void> {
   updateSimplifyButton();
 
   if (!readerController.isAttached()) {
-    return;
+    return true;
   }
 
   if (!isEnabled) {
     setStatus("Switching to web mode");
+    const reloadCompletion = waitForReaderReloadCompletion(10000);
     readerController.reload();
-    return;
+    const settled = await reloadCompletion;
+    if (!canCommitMemoModeTransition(guard)) {
+      return false;
+    }
+
+    setLoading(false);
+    setStatus(settled ? "Web mode enabled" : "Web mode enabled while the page continues loading");
+    return true;
   }
 
-  await applySimplifyMode();
+  return applySimplifyMode(guard);
+}
+
+async function runMemoModeTransitions(): Promise<void> {
+  elements.toggleSimplifyButton?.setAttribute("aria-busy", "true");
+  elements.toggleSimplifyButton?.classList.add("is-transitioning");
+
+  try {
+    await acquireReaderVisualHold("mode-transition");
+
+    do {
+      while (appliedMemoModeIntentRevision < memoModeIntentRevision) {
+        const targetRevision = memoModeIntentRevision;
+        const targetEnabled = requestedSimplifyEnabled;
+        const transitionGuard = createMemoModeTransitionGuard(targetRevision);
+        const applied = state.simplifyEnabled === targetEnabled
+          ? true
+          : await waitForBoundedReaderTask(
+            commitMemoModeTarget(targetEnabled, transitionGuard),
+            4000,
+            true,
+            "Memo mode transition",
+            () => transitionGuard.expire()
+          );
+        expireMemoModeTransitionGuard(transitionGuard);
+
+        appliedMemoModeIntentRevision = targetRevision;
+        if (!applied && targetRevision === memoModeIntentRevision) {
+          requestedSimplifyEnabled = state.simplifyEnabled;
+        }
+      }
+
+      await ensureReaderSurfaceVisibleAfterTransition();
+      await waitForRendererPaint();
+    } while (appliedMemoModeIntentRevision < memoModeIntentRevision);
+  } catch (error) {
+    console.error(error);
+    expireMemoModeTransitionGuard(activeMemoModeTransitionGuard);
+    requestedSimplifyEnabled = state.simplifyEnabled;
+    appliedMemoModeIntentRevision = memoModeIntentRevision;
+    setLoading(false);
+    await ensureReaderSurfaceVisibleAfterTransition();
+    setStatus("The last page is still available");
+  } finally {
+    expireMemoModeTransitionGuard(activeMemoModeTransitionGuard);
+    releaseReaderVisualHold("mode-transition");
+    elements.toggleSimplifyButton?.removeAttribute("aria-busy");
+    elements.toggleSimplifyButton?.classList.remove("is-transitioning");
+    updateSimplifyButton();
+  }
+}
+
+function ensureMemoModeTransition(): Promise<void> {
+  if (memoModeTransitionPromise) {
+    return memoModeTransitionPromise;
+  }
+
+  memoModeTransitionPromise = runMemoModeTransitions().finally(() => {
+    memoModeTransitionPromise = null;
+  });
+  return memoModeTransitionPromise;
+}
+
+async function setMemoModeEnabled(isEnabled: boolean): Promise<void> {
+  expireMemoModeTransitionGuard(activeMemoModeTransitionGuard);
+  requestedSimplifyEnabled = isEnabled;
+  memoModeIntentRevision += 1;
+  await ensureMemoModeTransition();
 }
 
 async function toggleMemoMode(): Promise<void> {
-  await setMemoModeEnabled(!state.simplifyEnabled);
+  await setMemoModeEnabled(!requestedSimplifyEnabled);
 }
 
 function getOverlayPanelSettingsPayload(): {
@@ -223,7 +505,7 @@ function getOverlayPanelSettingsPayload(): {
   };
 }
 
-async function toggleOverlayPanel(kind: "settings" | "help"): Promise<void> {
+async function toggleOverlayPanelNow(kind: "settings" | "help"): Promise<void> {
   if (!window.stickyDesktop?.openOverlayPanel || !window.stickyDesktop?.closeOverlayPanel) {
     if (kind === "help") {
       setHelpPopupOpen(!elements.helpPopup?.classList.contains("is-open"));
@@ -235,19 +517,33 @@ async function toggleOverlayPanel(kind: "settings" | "help"): Promise<void> {
   }
 
   if (activeOverlayPanelKind === kind) {
-    activeOverlayPanelKind = "";
+    const panelState = await window.stickyDesktop.closeOverlayPanel();
+    activeOverlayPanelKind = panelState.kind;
     renderOverlayPanelState();
-    await window.stickyDesktop.closeOverlayPanel();
     return;
   }
 
   setHelpPopupOpen(false);
   setSettingsPopupOpen(false);
 
-  await window.stickyDesktop.openOverlayPanel({
+  const panelState = await window.stickyDesktop.openOverlayPanel({
     kind,
-    settings: getOverlayPanelSettingsPayload()
+    settings: getOverlayPanelSettingsPayload(),
+    stealth: getStealthSettingsPayload()
   });
+  activeOverlayPanelKind = panelState.kind;
+  renderOverlayPanelState();
+}
+
+function toggleOverlayPanel(kind: "settings" | "help"): Promise<void> {
+  overlayPanelToggleQueue = overlayPanelToggleQueue
+    .then(() => toggleOverlayPanelNow(kind))
+    .catch((error) => {
+      console.error(error);
+      activeOverlayPanelKind = "";
+      renderOverlayPanelState();
+    });
+  return overlayPanelToggleQueue;
 }
 
 async function toggleHelpPopupWithOverlay(): Promise<void> {

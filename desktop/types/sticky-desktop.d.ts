@@ -11,7 +11,59 @@ export type ShortcutCommand =
   | { type: "open-episode-list" }
   | { type: "open-episode-comments" }
   | { type: "open-site-recent" }
-  | { type: "toggle-reader-devtools" };
+  | { type: "toggle-reader-devtools" }
+  | { type: "toggle-disguise" }
+  | { type: "toggle-ticker" }
+  | { type: "toggle-camouflage" }
+  | { type: "cycle-auto-hide" }
+  | { type: "toggle-reading-handoff" };
+
+export type StealthAutoHide = "off" | "cover" | "fold";
+export type StealthDisguiseSkin = "sheet" | "notepad" | "code" | "mail";
+export type StealthMode = "reader" | "disguise" | "ticker";
+
+export interface StealthSettings {
+  camouflage: boolean;
+  autoHide: StealthAutoHide;
+  coverOpacity: number;
+  hideDelayMs: number;
+  disguiseSkin: StealthDisguiseSkin;
+  disguiseTitle: string;
+  tickerCharsPerSecond: number;
+}
+
+export interface StealthPalette {
+  paper: string;
+  paperStrong: string;
+  ink: string;
+  inkSoft: string;
+  lineRgb: string;
+  chipRgb: string;
+  dark: boolean;
+}
+
+export interface StealthStatePayload {
+  palette: StealthPalette | null;
+  covered: boolean;
+  autoFolded: boolean;
+}
+
+// Where the reader was in one episode, keyed by the episode URL.
+export interface ReadingPositionRecord {
+  url: string;
+  title: string;
+  episode: string;
+  percent: number;
+  quote: string;
+  updatedAt: number;
+  restored?: boolean;
+}
+
+export interface StealthDisguiseWindowPayload {
+  active: boolean;
+  title: string;
+  iconDataUrl: string;
+}
 
 export type OverlayPanelKind = "settings" | "help";
 export type OverlayPanelSettings = {
@@ -23,6 +75,25 @@ export type OverlayPanelSettings = {
 
 export interface OverlayPanelOpenPayload {
   kind: OverlayPanelKind;
+  settings: OverlayPanelSettings;
+  stealth: StealthSettings;
+}
+
+export interface OverlayPanelStealthUpdatePayload {
+  revision: number;
+  stealth: StealthSettings;
+}
+
+export interface OverlayPanelRenderPayload extends OverlayPanelOpenPayload {
+  revision: number;
+}
+
+export interface OverlayPanelRenderedPayload {
+  revision: number;
+}
+
+export interface OverlayPanelSettingsUpdatePayload {
+  revision: number;
   settings: OverlayPanelSettings;
 }
 
@@ -60,9 +131,26 @@ export interface ReaderEventPayload {
   errorDescription?: string;
 }
 
+export interface RendererReadyPayload {
+  shellElementCount: number;
+  stageWidth: number;
+  stageHeight: number;
+}
+
+export interface StartupStatus {
+  dataLocation: "development" | "local-app-data" | "release-verify" | "override";
+  legacyDataMigrated: boolean;
+  profileRecovered: boolean;
+  recoveryReason: "" | "windows-credentials-changed";
+  signInAgainRequired: boolean;
+  softwareRendering: boolean;
+}
+
 export interface StickyDesktopApi {
   platform: NodeJS.Platform;
   appVersion: string;
+  reportRendererReady(payload: RendererReadyPayload): void;
+  getStartupStatus(): Promise<StartupStatus>;
   minimizeWindow(): void;
   toggleMaximizeWindow(): void;
   closeWindow(): void;
@@ -90,6 +178,16 @@ export interface StickyDesktopApi {
   onReaderEvent(listener: (value: ReaderEventPayload) => void): () => void;
   onOverlaySettingsUpdate(listener: (value: OverlayPanelSettings) => void): () => void;
   onOverlayPanelState(listener: (value: OverlayPanelStatePayload) => void): () => void;
+  configureStealth(settings: StealthSettings): void;
+  setStealthMode(mode: StealthMode): void;
+  setDisguiseWindow(payload: StealthDisguiseWindowPayload): void;
+  getStealthState(): Promise<StealthStatePayload>;
+  onStealthState(listener: (value: StealthStatePayload) => void): () => void;
+  onOverlayStealthUpdate(listener: (value: StealthSettings) => void): () => void;
+  debugStealth(payload: unknown): void;
+  getReadingPosition(includeLatest?: boolean): Promise<ReadingPositionRecord | null>;
+  onReadingPosition(listener: (value: ReadingPositionRecord) => void): () => void;
+  copyText(text: string): void;
 }
 
 declare global {

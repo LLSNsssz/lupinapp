@@ -55,6 +55,31 @@ function handleShortcutCommand(command: RendererShortcutCommand | null | undefin
 
   if (command.type === "toggle-reader-devtools") {
     void toggleReaderDevTools();
+    return;
+  }
+
+  if (command.type === "toggle-disguise") {
+    toggleDisguiseMode();
+    return;
+  }
+
+  if (command.type === "toggle-ticker") {
+    toggleTickerMode();
+    return;
+  }
+
+  if (command.type === "toggle-camouflage") {
+    toggleCamouflage();
+    return;
+  }
+
+  if (command.type === "cycle-auto-hide") {
+    cycleAutoHide();
+    return;
+  }
+
+  if (command.type === "toggle-reading-handoff") {
+    toggleReadingHandoff();
   }
 }
 

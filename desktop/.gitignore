@@ -5,6 +5,7 @@ release/
 Thumbs.db
 .runtime/
 .runtime-release-verify/
+.runtime-transition-verify/
 .npm-cache/
 .tools/
 *.tsbuildinfo

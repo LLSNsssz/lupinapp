@@ -1,10 +1,14 @@
 :root {
   color-scheme: light;
-  --paper: rgba(246, 239, 182, 0.98);
-  --paper-edge: rgba(120, 108, 45, 0.22);
-  --paper-fill: rgba(255, 248, 196, 0.9);
-  --ink: #231f15;
-  --ink-soft: #6c664d;
+  --surface: #f6efb6;
+  --surface-strong: #fffad2;
+  --surface-hover: #fffde5;
+  --stroke: rgba(74, 81, 91, 0.18);
+  --stroke-strong: rgba(74, 81, 91, 0.3);
+  --ink: #20242a;
+  --ink-soft: #616872;
+  --accent: #8a7600;
+  --focus-ring: rgba(0, 103, 192, 0.9);
 }
 
 * {
@@ -15,23 +19,81 @@ html,
 body {
   margin: 0;
   min-height: 100%;
-  background: transparent;
+  background: var(--surface);
   color: var(--ink);
   font-family: "Segoe UI Variable", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
 }
 
 body {
   padding: 0;
+  overflow: hidden;
 }
 
 .panel-shell {
+  position: relative;
   display: grid;
   gap: 10px;
   min-height: 100vh;
-  padding: 10px;
-  border: 1px solid var(--paper-edge);
-  background: var(--paper);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  height: 100vh;
+  padding: 13px;
+  overflow: auto;
+  scrollbar-width: thin;
+  border: 0;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 8% -4%, rgba(255, 235, 92, 0.16), transparent 35%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.3), transparent 52%),
+    var(--surface);
+  box-shadow: none;
+}
+
+:root[data-sticky-camouflage] .panel-shell {
+  background: var(--surface);
+}
+
+:root[data-sticky-camouflage="dark"] {
+  color-scheme: dark;
+}
+
+.panel-section-title {
+  margin: 6px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--stroke);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.setting-row input[type="text"] {
+  width: 100%;
+  min-height: 31px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--surface-strong);
+  color: var(--ink);
+  padding: 5px 9px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.setting-row.is-toggle {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.setting-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.setting-hint {
+  margin: -2px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-soft);
 }
 
 .panel-header {
@@ -53,6 +115,7 @@ body {
   margin: 0;
   font-size: 17px;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .close-button,
@@ -63,12 +126,24 @@ body {
 }
 
 .close-button {
-  min-width: 24px;
-  min-height: 24px;
-  border: 1px solid var(--paper-edge);
-  background: var(--paper-fill);
+  min-width: 28px;
+  min-height: 28px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--ink);
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+
+.close-button:hover {
+  border-color: #c42b1c;
+  background: #c42b1c;
+  color: #fff;
+}
+
+.close-button:active {
+  transform: scale(0.96);
 }
 
 .panel-content {
@@ -95,11 +170,19 @@ body {
 .setting-row select,
 .setting-row output {
   width: 100%;
-  min-height: 28px;
-  border: 1px solid var(--paper-edge);
-  background: var(--paper-fill);
+  min-height: 31px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--surface-strong);
   color: var(--ink);
-  padding: 4px 8px;
+  padding: 5px 9px;
+  box-shadow: inset 0 -1px 0 rgba(48, 55, 64, 0.16);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.setting-row select:hover {
+  border-color: var(--stroke-strong);
+  background: var(--surface-hover);
 }
 
 .setting-row output {
@@ -108,13 +191,18 @@ body {
   font-size: 12px;
 }
 
+.setting-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
 .help-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
   padding-bottom: 6px;
-  border-bottom: 1px solid rgba(120, 109, 36, 0.14);
+  border-bottom: 1px solid rgba(74, 81, 91, 0.12);
   font-size: 12px;
 }
 
@@ -129,8 +217,26 @@ kbd {
   justify-content: center;
   min-height: 22px;
   padding: 0 8px;
-  border: 1px solid var(--paper-edge);
-  background: var(--paper-fill);
+  border: 1px solid var(--stroke);
+  border-radius: 5px;
+  background: var(--surface-strong);
   color: var(--ink);
   font: 11px/1 "Segoe UI Variable", "Malgun Gothic", sans-serif;
+  box-shadow: 0 1px 1px rgba(29, 35, 42, 0.08), inset 0 -1px 0 rgba(60, 67, 76, 0.12);
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
