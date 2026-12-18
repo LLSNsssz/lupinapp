@@ -130,12 +130,16 @@ const WINDOW_SHORTCUTS: StickyShortcutBinding[] = [
   { accelerator: "CommandOrControl+Shift+T", command: { type: "toggle-ticker" } },
   { accelerator: "CommandOrControl+Shift+C", command: { type: "toggle-camouflage" } },
   { accelerator: "CommandOrControl+Shift+H", command: { type: "cycle-auto-hide" } },
-  { accelerator: "CommandOrControl+Shift+S", command: { type: "toggle-reading-handoff" } }
+  { accelerator: "CommandOrControl+Shift+S", command: { type: "toggle-reading-handoff" } },
+  // Registered with the window so it works while the novel page has focus, too.
+  { accelerator: "CommandOrControl+Shift+P", command: { type: "toggle-always-on-top" } }
 ];
 
 const RUNTIME_ROOT = resolveRuntimeRoot();
 const LEGACY_PORTABLE_RUNTIME_ROOT = resolveLegacyPortableRuntimeRoot();
 const DEV_INSTANCE_FILE = path.join(RUNTIME_ROOT, "dev-instance.json");
+// Window choices that outlive a restart (for now only "always on top").
+const WINDOW_PREFS_FILE = path.join(RUNTIME_ROOT, "window-prefs.json");
 const RELEASE_VERIFY_FILE = process.env.STICKY_RELEASE_VERIFY_FILE
   ? path.resolve(process.env.STICKY_RELEASE_VERIFY_FILE)
   : path.join(RUNTIME_ROOT, "release-verify.json");
@@ -882,6 +886,30 @@ async function getSnappedBounds(window: BrowserWindow, nextPosition: WindowPosit
     },
     workArea
   );
+}
+
+type WindowPrefs = {
+  alwaysOnTop: boolean;
+};
+
+function readWindowPrefs(): WindowPrefs {
+  try {
+    const raw = JSON.parse(fs.readFileSync(WINDOW_PREFS_FILE, "utf8")) as Partial<WindowPrefs> | null;
+    return { alwaysOnTop: raw?.alwaysOnTop === true };
+  } catch {
+    return { alwaysOnTop: false };
+  }
+}
+
+function writeWindowPrefs(prefs: WindowPrefs): void {
+  try {
+    fs.mkdirSync(path.dirname(WINDOW_PREFS_FILE), { recursive: true });
+    const tempFile = `${WINDOW_PREFS_FILE}.tmp`;
+    fs.writeFileSync(tempFile, JSON.stringify(prefs));
+    fs.renameSync(tempFile, WINDOW_PREFS_FILE);
+  } catch (error) {
+    appendStartupLog("window-prefs-write-failed", { message: error instanceof Error ? error.message : String(error) });
+  }
 }
 
 function writeDevInstanceFile(): void {
@@ -2050,6 +2078,10 @@ function createWindow(): StickyBrowserWindow {
     return { action: "deny" };
   });
 
+  // Pinned on top last time: pin again before the window first shows.
+  if (readWindowPrefs().alwaysOnTop) {
+    window.setAlwaysOnTop(true, "floating");
+  }
   window.stickyState = createDefaultStickyState(window);
 
   // The shell keeps its own <title>; the window title is only changed by the disguise screen.
@@ -2222,6 +2254,7 @@ function toggleCollapsed(window: StickyBrowserWindow): WindowStateSnapshot {
 function toggleAlwaysOnTop(window: StickyBrowserWindow): WindowStateSnapshot {
   const nextValue = !window.isAlwaysOnTop();
   window.setAlwaysOnTop(nextValue, nextValue ? "floating" : "normal");
+  writeWindowPrefs({ alwaysOnTop: nextValue });
   sendWindowState(window);
   return { collapsed: Boolean(window.stickyState?.collapsed), alwaysOnTop: nextValue };
 }

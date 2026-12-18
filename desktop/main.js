@@ -57,11 +57,15 @@ const WINDOW_SHORTCUTS = [
     { accelerator: "CommandOrControl+Shift+T", command: { type: "toggle-ticker" } },
     { accelerator: "CommandOrControl+Shift+C", command: { type: "toggle-camouflage" } },
     { accelerator: "CommandOrControl+Shift+H", command: { type: "cycle-auto-hide" } },
-    { accelerator: "CommandOrControl+Shift+S", command: { type: "toggle-reading-handoff" } }
+    { accelerator: "CommandOrControl+Shift+S", command: { type: "toggle-reading-handoff" } },
+    // Registered with the window so it works while the novel page has focus, too.
+    { accelerator: "CommandOrControl+Shift+P", command: { type: "toggle-always-on-top" } }
 ];
 const RUNTIME_ROOT = resolveRuntimeRoot();
 const LEGACY_PORTABLE_RUNTIME_ROOT = resolveLegacyPortableRuntimeRoot();
 const DEV_INSTANCE_FILE = node_path_1.default.join(RUNTIME_ROOT, "dev-instance.json");
+// Window choices that outlive a restart (for now only "always on top").
+const WINDOW_PREFS_FILE = node_path_1.default.join(RUNTIME_ROOT, "window-prefs.json");
 const RELEASE_VERIFY_FILE = process.env.STICKY_RELEASE_VERIFY_FILE
     ? node_path_1.default.resolve(process.env.STICKY_RELEASE_VERIFY_FILE)
     : node_path_1.default.join(RUNTIME_ROOT, "release-verify.json");
@@ -667,6 +671,26 @@ async function getSnappedBounds(window, nextPosition) {
         width: nextBounds.width,
         height: nextBounds.height
     }, workArea);
+}
+function readWindowPrefs() {
+    try {
+        const raw = JSON.parse(node_fs_1.default.readFileSync(WINDOW_PREFS_FILE, "utf8"));
+        return { alwaysOnTop: raw?.alwaysOnTop === true };
+    }
+    catch {
+        return { alwaysOnTop: false };
+    }
+}
+function writeWindowPrefs(prefs) {
+    try {
+        node_fs_1.default.mkdirSync(node_path_1.default.dirname(WINDOW_PREFS_FILE), { recursive: true });
+        const tempFile = `${WINDOW_PREFS_FILE}.tmp`;
+        node_fs_1.default.writeFileSync(tempFile, JSON.stringify(prefs));
+        node_fs_1.default.renameSync(tempFile, WINDOW_PREFS_FILE);
+    }
+    catch (error) {
+        appendStartupLog("window-prefs-write-failed", { message: error instanceof Error ? error.message : String(error) });
+    }
 }
 function writeDevInstanceFile() {
     if (electron_1.app.isPackaged || IS_RELEASE_VERIFY) {
@@ -1607,6 +1631,10 @@ function createWindow() {
         void electron_1.shell.openExternal(url);
         return { action: "deny" };
     });
+    // Pinned on top last time: pin again before the window first shows.
+    if (readWindowPrefs().alwaysOnTop) {
+        window.setAlwaysOnTop(true, "floating");
+    }
     window.stickyState = createDefaultStickyState(window);
     // The shell keeps its own <title>; the window title is only changed by the disguise screen.
     window.on("page-title-updated", (event) => {
@@ -1752,6 +1780,7 @@ function toggleCollapsed(window) {
 function toggleAlwaysOnTop(window) {
     const nextValue = !window.isAlwaysOnTop();
     window.setAlwaysOnTop(nextValue, nextValue ? "floating" : "normal");
+    writeWindowPrefs({ alwaysOnTop: nextValue });
     sendWindowState(window);
     return { collapsed: Boolean(window.stickyState?.collapsed), alwaysOnTop: nextValue };
 }

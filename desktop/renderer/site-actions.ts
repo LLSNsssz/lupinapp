@@ -80,6 +80,11 @@ function handleShortcutCommand(command: RendererShortcutCommand | null | undefin
 
   if (command.type === "toggle-reading-handoff") {
     toggleReadingHandoff();
+    return;
+  }
+
+  if (command.type === "toggle-always-on-top") {
+    void toggleAlwaysOnTopFromUser();
   }
 }
 

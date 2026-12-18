@@ -509,8 +509,7 @@ function bindEvents() {
             stopWindowDrag();
             event.preventDefault();
             closeTransientPanels();
-            const nextState = await window.stickyDesktop?.toggleAlwaysOnTopWindow();
-            applyWindowState(nextState);
+            await toggleAlwaysOnTopFromUser();
         });
     }
     if (elements.closeWindowButton) {
@@ -627,7 +626,7 @@ function bindEvents() {
         }
         if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "p") {
             event.preventDefault();
-            window.stickyDesktop?.toggleAlwaysOnTopWindow().then(applyWindowState);
+            void toggleAlwaysOnTopFromUser();
             return;
         }
         if ((event.altKey && event.key === "ArrowLeft") || (event.ctrlKey && !event.shiftKey && event.code === "BracketLeft")) {

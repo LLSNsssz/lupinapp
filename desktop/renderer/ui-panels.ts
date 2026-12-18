@@ -241,6 +241,20 @@ function applyWindowState(nextState?: { collapsed: boolean; alwaysOnTop: boolean
   syncReaderBounds();
 }
 
+// Right-click on the title bar or Ctrl+Shift+P. The pinned mark on the close button is faint, so
+// the title flashes the new state.
+async function toggleAlwaysOnTopFromUser(): Promise<void> {
+  try {
+    const nextState = await window.stickyDesktop?.toggleAlwaysOnTopWindow();
+    applyWindowState(nextState);
+    if (nextState) {
+      showStealthToast(nextState.alwaysOnTop ? "Pinned on top" : "Unpinned");
+    }
+  } catch (error) {
+    console.error(error);
+  }
+}
+
 async function hydrateWindowState(): Promise<void> {
   try {
     const initialState = await window.stickyDesktop?.getWindowState();

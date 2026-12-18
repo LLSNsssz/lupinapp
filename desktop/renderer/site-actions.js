@@ -65,6 +65,10 @@ function handleShortcutCommand(command) {
     }
     if (command.type === "toggle-reading-handoff") {
         toggleReadingHandoff();
+        return;
+    }
+    if (command.type === "toggle-always-on-top") {
+        void toggleAlwaysOnTopFromUser();
     }
 }
 function handleSiteShortcutKeydown(event) {

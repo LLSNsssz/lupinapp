@@ -621,8 +621,7 @@ function bindEvents(): void {
       stopWindowDrag();
       event.preventDefault();
       closeTransientPanels();
-      const nextState = await window.stickyDesktop?.toggleAlwaysOnTopWindow();
-      applyWindowState(nextState);
+      await toggleAlwaysOnTopFromUser();
     });
   }
 
@@ -765,7 +764,7 @@ function bindEvents(): void {
 
     if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "p") {
       event.preventDefault();
-      window.stickyDesktop?.toggleAlwaysOnTopWindow().then(applyWindowState);
+      void toggleAlwaysOnTopFromUser();
       return;
     }
 

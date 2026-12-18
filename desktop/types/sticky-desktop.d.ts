@@ -16,7 +16,8 @@ export type ShortcutCommand =
   | { type: "toggle-ticker" }
   | { type: "toggle-camouflage" }
   | { type: "cycle-auto-hide" }
-  | { type: "toggle-reading-handoff" };
+  | { type: "toggle-reading-handoff" }
+  | { type: "toggle-always-on-top" };
 
 export type StealthAutoHide = "off" | "cover" | "fold";
 export type StealthDisguiseSkin = "sheet" | "notepad" | "code" | "mail";
