@@ -56,6 +56,7 @@ const READER_TEXT_CONTAINERS = [
 const stealthRuntime = {
     settings: normalizeShellStealthSettings(loadJson(STEALTH_STORAGE_KEY, null)),
     palette: null,
+    backdropRevision: 0,
     mode: "reader",
     content: null,
     extractRevision: 0,
@@ -158,6 +159,25 @@ function applyStealthStatePayload(payload) {
     }
     stealthRuntime.palette = payload.palette ?? null;
     applyShellStealthPalette(stealthRuntime.palette);
+    applyShellBackdrop(stealthRuntime.palette ? payload.backdrop ?? null : null);
+}
+// Camouflage's rebuilt backdrop is painted behind the whole shell; the reader view above it is
+// transparent, so the window shows what is probably behind it instead of one flat colour.
+function applyShellBackdrop(backdrop) {
+    const root = document.documentElement;
+    if (!backdrop) {
+        if (stealthRuntime.backdropRevision !== 0) {
+            stealthRuntime.backdropRevision = 0;
+            root.style.removeProperty("--stealth-backdrop");
+            document.body?.classList.remove("has-backdrop");
+        }
+        return;
+    }
+    if (backdrop.revision !== stealthRuntime.backdropRevision) {
+        stealthRuntime.backdropRevision = backdrop.revision;
+        root.style.setProperty("--stealth-backdrop", `url("${backdrop.image}")`);
+    }
+    document.body?.classList.add("has-backdrop");
 }
 function applyShellStealthPalette(palette) {
     const root = document.documentElement;

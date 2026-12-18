@@ -64,6 +64,12 @@ const STICKY_READER_BASE_THEME = `
     opacity: 0 !important;
     visibility: hidden !important;
   }
+
+  /* Camouflage backdrop: the mask cannot paint the backdrop picture, so hide the page instead
+     until it is themed; the transparent view then shows the shell's backdrop. */
+  html[data-sticky-backdrop]:not([${STICKY_READER_READY_ATTR}="1"]) body {
+    visibility: hidden !important;
+  }
 `;
 let lastSiteStyleSignature = "";
 type ReaderPreloadSiteId = "novelpia" | "munpia" | "kakaopage" | "joara";
@@ -214,6 +220,11 @@ function applyReaderStealthPalette(): void {
     root.style.setProperty(name, String(palette[key]), "important");
   });
   root.setAttribute("data-sticky-camouflage", palette.dark ? "dark" : "light");
+  if (readerBackdrop) {
+    // The memo theme paints its paper everywhere; with a backdrop picture behind the page it must not.
+    root.style.setProperty("--sticky-paper", "transparent", "important");
+    root.style.setProperty("--sticky-paper-strong", "transparent", "important");
+  }
 }
 
 ipcRenderer.on("stealth:palette", (_event, value: unknown) => {
@@ -221,8 +232,306 @@ ipcRenderer.on("stealth:palette", (_event, value: unknown) => {
   applyReaderStealthPalette();
 });
 
+// ---------- camouflage backdrop ----------
+// With camouflage on, the main process rebuilds the backdrop behind the window. The shell paints
+// it as a picture and this page goes transparent over it (see STEALTH_READER_BACKDROP_CSS in
+// stealth.ts). What is left here is the ink: the backdrop can be dark in one band and light in the
+// next, so each block of text takes the palette of the colour behind its centre, and overlays and
+// sticky bars get an opaque fill of that colour.
+
+type ReaderBackdropModel = {
+  revision: number;
+  image: string;
+  width: number;
+  height: number;
+  originX: number;
+  originY: number;
+  cell: number;
+  cols: number;
+  rows: number;
+  palettes: ReaderStealthPalette[];
+  cells: number[];
+};
+
+const BACKDROP_ATTR = "data-sticky-backdrop";
+const BACKDROP_ELEMENT_VARIABLES: Array<[string, keyof ReaderStealthPalette]> = [
+  ["--sticky-ink", "ink"],
+  ["--sticky-ink-soft", "inkSoft"],
+  ["--sticky-line-rgb", "lineRgb"],
+  ["--sticky-chip-rgb", "chipRgb"]
+];
+const BACKDROP_MAX_TARGETS = 4000;
+const BACKDROP_SURFACE_MIN_AREA = 1600;
+const BACKDROP_OFFSCREEN_MARGIN = 160;
+const BACKDROP_RECOLLECT_DELAY = 250;
+
+function isReaderBackdropModel(value: unknown): value is ReaderBackdropModel {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const model = value as Partial<ReaderBackdropModel>;
+  const isCount = (candidate: unknown): candidate is number => Number.isInteger(candidate) && Number(candidate) > 0;
+  if (!isCount(model.cell) || !isCount(model.cols) || !isCount(model.rows)
+    || !Number.isFinite(model.revision) || !Number.isFinite(model.originX) || !Number.isFinite(model.originY)
+    || typeof model.image !== "string" || !model.image.startsWith("data:image/png;base64,")
+    || !isCount(model.width) || !isCount(model.height)
+    || !Array.isArray(model.palettes) || !Array.isArray(model.cells)
+    || model.palettes.length === 0 || !model.palettes.every(isReaderStealthPalette)
+    || model.cells.length !== model.cols * model.rows) {
+    return false;
+  }
+
+  const paletteCount = model.palettes.length;
+  return model.cells.every((index) => Number.isInteger(index) && index >= 0 && index < paletteCount);
+}
+
+function readInitialReaderBackdrop(): ReaderBackdropModel | null {
+  try {
+    const value: unknown = ipcRenderer.sendSync("stealth:get-backdrop");
+    return isReaderBackdropModel(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+let readerBackdrop: ReaderBackdropModel | null = readInitialReaderBackdrop();
+let backdropTargets: HTMLElement[] = [];
+let backdropSurfaces = new Set<HTMLElement>();
+let backdropTargetsDirty = true;
+let backdropFrame = 0;
+let backdropRecollectTimer = 0;
+let backdropObserver: MutationObserver | null = null;
+let backdropListening = false;
+const backdropTagged = new Set<HTMLElement>();
+const backdropAppliedIndex = new WeakMap<HTMLElement, number>();
+
+function backdropPaletteIndexAt(clientX: number, clientY: number): number {
+  const model = readerBackdrop as ReaderBackdropModel;
+  const col = Math.min(model.cols - 1, Math.max(0, Math.floor((clientX + model.originX) / model.cell)));
+  const row = Math.min(model.rows - 1, Math.max(0, Math.floor((clientY + model.originY) / model.cell)));
+  return model.cells[(row * model.cols) + col];
+}
+
+function isBackdropSurface(element: HTMLElement, style: CSSStyleDeclaration): boolean {
+  if (style.position !== "fixed" && style.position !== "sticky"
+    && !(style.position === "absolute" && style.zIndex !== "auto" && Number(style.zIndex) > 0)) {
+    return false;
+  }
+
+  const rect = element.getBoundingClientRect();
+  return rect.width * rect.height >= BACKDROP_SURFACE_MIN_AREA;
+}
+
+// Text-bearing elements plus the positioned containers (menus, sticky headers) around them.
+function collectBackdropTargets(): void {
+  const body = document.body;
+  backdropTargets = [];
+  backdropSurfaces = new Set<HTMLElement>();
+  if (!body) {
+    return;
+  }
+
+  const parents = new Set<HTMLElement>();
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node && parents.size < BACKDROP_MAX_TARGETS; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (parent && node.nodeValue && node.nodeValue.trim() && parent.id !== STICKY_READER_MASK_ID) {
+      parents.add(parent);
+    }
+  }
+
+  const checked = new Set<HTMLElement>();
+  parents.forEach((parent) => {
+    for (let element: HTMLElement | null = parent; element && element !== body; element = element.parentElement) {
+      if (checked.has(element)) {
+        break;
+      }
+
+      checked.add(element);
+      if (isBackdropSurface(element, getComputedStyle(element))) {
+        backdropSurfaces.add(element);
+      }
+    }
+  });
+
+  backdropTargets = [...parents, ...[...backdropSurfaces].filter((surface) => !parents.has(surface))];
+}
+
+function applyBackdropPalette(element: HTMLElement, index: number): void {
+  if (backdropAppliedIndex.get(element) === index) {
+    return;
+  }
+
+  const model = readerBackdrop as ReaderBackdropModel;
+  const palette = model.palettes[index];
+  BACKDROP_ELEMENT_VARIABLES.forEach(([name, key]) => {
+    element.style.setProperty(name, String(palette[key]));
+  });
+  if (backdropSurfaces.has(element)) {
+    element.style.setProperty("--sticky-surface", palette.paper);
+    element.style.setProperty("--sticky-surface-image", "var(--sticky-backdrop-image)");
+  } else {
+    element.style.removeProperty("--sticky-surface");
+    element.style.removeProperty("--sticky-surface-image");
+  }
+  backdropAppliedIndex.set(element, index);
+  backdropTagged.add(element);
+}
+
+function clearBackdropTags(): void {
+  backdropTagged.forEach((element) => {
+    BACKDROP_ELEMENT_VARIABLES.forEach(([name]) => element.style.removeProperty(name));
+    element.style.removeProperty("--sticky-surface");
+    element.style.removeProperty("--sticky-surface-image");
+    backdropAppliedIndex.delete(element);
+  });
+  backdropTagged.clear();
+}
+
+function runBackdropPass(): void {
+  backdropFrame = 0;
+  if (!readerBackdrop) {
+    return;
+  }
+
+  if (backdropTargetsDirty) {
+    backdropTargetsDirty = false;
+    collectBackdropTargets();
+  }
+
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  // Read every position first, then write, so the pass costs one layout.
+  const updates: Array<[HTMLElement, number]> = [];
+  for (const element of backdropTargets) {
+    if (!element.isConnected) {
+      continue;
+    }
+
+    const rect = element.getBoundingClientRect();
+    if ((rect.width === 0 && rect.height === 0)
+      || rect.bottom < -BACKDROP_OFFSCREEN_MARGIN
+      || rect.top > viewportHeight + BACKDROP_OFFSCREEN_MARGIN) {
+      continue;
+    }
+
+    // Judge by the visible part of tall blocks, so a long paragraph follows the band it is read in.
+    const top = Math.max(rect.top, 0);
+    const bottom = Math.min(rect.bottom, viewportHeight);
+    const centerY = bottom > top ? (top + bottom) / 2 : rect.top + (rect.height / 2);
+    const left = Math.max(rect.left, 0);
+    const right = Math.min(rect.right, viewportWidth);
+    const centerX = right > left ? (left + right) / 2 : rect.left + (rect.width / 2);
+    updates.push([element, backdropPaletteIndexAt(centerX, centerY)]);
+  }
+  updates.forEach(([element, index]) => applyBackdropPalette(element, index));
+}
+
+function scheduleBackdropPass(): void {
+  if (!readerBackdrop || backdropFrame) {
+    return;
+  }
+
+  // A hidden page (disguise screen, covered window) gets no animation frames; a timer still runs,
+  // so the inks are right by the time the page shows again.
+  backdropFrame = document.visibilityState === "hidden"
+    ? window.setTimeout(runBackdropPass, 60)
+    : window.requestAnimationFrame(runBackdropPass);
+}
+
+function scheduleBackdropRecollect(): void {
+  if (!readerBackdrop) {
+    return;
+  }
+
+  window.clearTimeout(backdropRecollectTimer);
+  backdropRecollectTimer = window.setTimeout(() => {
+    backdropTargetsDirty = true;
+    scheduleBackdropPass();
+  }, BACKDROP_RECOLLECT_DELAY);
+}
+
+function syncBackdropListeners(): void {
+  const active = Boolean(readerBackdrop);
+  if (active === backdropListening) {
+    return;
+  }
+
+  backdropListening = active;
+  if (active) {
+    window.addEventListener("scroll", scheduleBackdropPass, { capture: true, passive: true });
+    window.addEventListener("resize", scheduleBackdropPass, { passive: true });
+    // Only structure and text: the style changes this pass makes must not wake it up again.
+    backdropObserver = new MutationObserver(scheduleBackdropRecollect);
+    if (document.documentElement) {
+      backdropObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    }
+    return;
+  }
+
+  window.removeEventListener("scroll", scheduleBackdropPass, { capture: true });
+  window.removeEventListener("resize", scheduleBackdropPass);
+  backdropObserver?.disconnect();
+  backdropObserver = null;
+  window.clearTimeout(backdropRecollectTimer);
+  if (backdropFrame) {
+    window.cancelAnimationFrame(backdropFrame);
+    window.clearTimeout(backdropFrame);
+    backdropFrame = 0;
+  }
+}
+
+// The picture fixed bars paint: the window-sized backdrop, shifted so it lines up with the window
+// (the page's viewport starts at the reader's origin inside the window).
+function syncBackdropImage(root: HTMLElement): void {
+  if (!readerBackdrop) {
+    root.style.removeProperty("--sticky-backdrop-image");
+    root.style.removeProperty("--sticky-backdrop-position");
+    root.style.removeProperty("--sticky-backdrop-size");
+    return;
+  }
+
+  root.style.setProperty("--sticky-backdrop-image", `url("${readerBackdrop.image}")`);
+  root.style.setProperty("--sticky-backdrop-position", `${-readerBackdrop.originX}px ${-readerBackdrop.originY}px`);
+  root.style.setProperty("--sticky-backdrop-size", `${readerBackdrop.width}px ${readerBackdrop.height}px`);
+}
+
+function applyReaderBackdrop(): void {
+  const root = document.documentElement;
+  if (!root) {
+    return;
+  }
+
+  syncBackdropListeners();
+  syncBackdropImage(root);
+  if (!readerBackdrop) {
+    root.removeAttribute(BACKDROP_ATTR);
+    clearBackdropTags();
+    backdropTargets = [];
+    backdropSurfaces = new Set<HTMLElement>();
+    applyReaderStealthPalette();
+    return;
+  }
+
+  root.setAttribute(BACKDROP_ATTR, "1");
+  applyReaderStealthPalette();
+  // Palettes are indexes into the model, so a new model means every element is re-applied.
+  clearBackdropTags();
+  backdropTargetsDirty = true;
+  scheduleBackdropPass();
+}
+
+ipcRenderer.on("stealth:backdrop", (_event, value: unknown) => {
+  readerBackdrop = isReaderBackdropModel(value) ? value : null;
+  applyReaderBackdrop();
+});
+
 function paintRootSurface(): void {
   applyReaderStealthPalette();
+  if (readerBackdrop && document.documentElement && !document.documentElement.hasAttribute(BACKDROP_ATTR)) {
+    applyReaderBackdrop();
+  }
   if (document.documentElement) {
     document.documentElement.style.backgroundColor = "var(--sticky-paper, #f6efb6)";
     document.documentElement.style.backgroundImage = "none";

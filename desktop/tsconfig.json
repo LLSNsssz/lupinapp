@@ -16,6 +16,7 @@
     "main.ts",
     "preload.ts",
     "stealth.ts",
+    "stealth-backdrop.ts",
     "reading-position.ts",
     "renderer/**/*.ts",
     "types/**/*.d.ts"

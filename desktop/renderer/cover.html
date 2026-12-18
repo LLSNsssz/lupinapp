@@ -30,7 +30,11 @@
           return false;
         }
 
-        fill.style.background = String(state.color || "#f6efb6");
+        fill.style.backgroundColor = String(state.color || "#f6efb6");
+        // Camouflage's rebuilt backdrop, when there is one, so the covered window reads as screen.
+        fill.style.backgroundImage = state.image ? 'url("' + String(state.image) + '")' : "none";
+        fill.style.backgroundSize = "100% 100%";
+        fill.style.backgroundRepeat = "no-repeat";
         if (!state.visible) {
           fill.style.transition = "none";
           fill.style.opacity = "0";

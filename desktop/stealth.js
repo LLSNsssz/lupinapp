@@ -3,12 +3,13 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_STEALTH_SETTINGS = void 0;
+exports.STEALTH_READER_BACKDROP_CSS = exports.DEFAULT_STEALTH_SETTINGS = void 0;
 exports.normalizeStealthSettings = normalizeStealthSettings;
 exports.computeStealthPalette = computeStealthPalette;
 exports.createStealthController = createStealthController;
 const node_path_1 = __importDefault(require("node:path"));
 const electron_1 = require("electron");
+const stealth_backdrop_1 = require("./stealth-backdrop");
 const PRESENCE_POLL_MS = 90;
 const FOLD_REENTRY_DELAY_MS = 180;
 const CAMOUFLAGE_SAMPLE_MS = 1600;
@@ -17,9 +18,18 @@ const CAMOUFLAGE_IDLE_SAMPLE_MS = 5000;
 const CAMOUFLAGE_STABLE_SAMPLES = 4;
 const CAMOUFLAGE_MOVE_DEBOUNCE_MS = 260;
 const CAMOUFLAGE_MIN_CHANGE = 7;
-const SAMPLE_THUMB_MAX_WIDTH = 640;
-const SAMPLE_GAP_PX = 3;
-const SAMPLE_BAND_PX = 9;
+// Streaming sampler: its own in-memory session, a short wait after the window moves so frames show
+// the new place, how long the first ring may take before falling back, and how long the fallback
+// lasts before the feed is tried again.
+const SAMPLER_PARTITION = "sticky-camo-sampler";
+const SAMPLER_SETTLE_MS = 150;
+const SAMPLER_FIRST_RING_TIMEOUT_MS = 4000;
+const SAMPLER_RETRY_MS = 60000;
+const SAMPLER_SYNTHETIC_SOURCE = "synthetic";
+// Reader palettes are looked up on a grid of this many DIP per cell.
+const BACKDROP_CELL_PX = 8;
+// The shell's title bar takes its palette from this top band of the backdrop.
+const CHROME_BAND_PX = 36;
 const COVER_FADE_MS = 170;
 exports.DEFAULT_STEALTH_SETTINGS = {
     camouflage: false,
@@ -30,6 +40,52 @@ exports.DEFAULT_STEALTH_SETTINGS = {
     disguiseTitle: "",
     tickerCharsPerSecond: 14
 };
+// Reader-page CSS for camouflage with a rebuilt backdrop. main.ts inserts it as user-origin CSS
+// on every page; it only applies once the reader preload sets data-sticky-backdrop on <html>.
+// Every surface goes transparent so the shell's backdrop picture shows through the page, all text
+// takes the ink of the colour behind it (--sticky-ink is set per block by the preload), and
+// pictures fade out because they are the first thing that gives the window away.
+// --sticky-surface is set only on overlays and sticky bars, which need an opaque fill so the
+// text scrolling under them does not show through.
+exports.STEALTH_READER_BACKDROP_CSS = `
+html[data-sticky-backdrop],
+html[data-sticky-backdrop] body {
+  background: transparent !important;
+}
+html[data-sticky-backdrop] body *,
+html[data-sticky-backdrop] body *::before,
+html[data-sticky-backdrop] body *::after {
+  background-color: var(--sticky-surface, transparent) !important;
+  /* Fixed and sticky bars paint the rebuilt backdrop itself, lined up with the window. */
+  background-image: var(--sticky-surface-image, none) !important;
+  background-position: var(--sticky-backdrop-position, 0 0) !important;
+  background-size: var(--sticky-backdrop-size, auto) !important;
+  background-repeat: no-repeat !important;
+  background-attachment: fixed !important;
+  border-color: rgba(var(--sticky-line-rgb, 128, 128, 128), 0.18) !important;
+  outline-color: rgba(var(--sticky-line-rgb, 128, 128, 128), 0.3) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  color: var(--sticky-ink) !important;
+  -webkit-text-fill-color: currentColor !important;
+  caret-color: var(--sticky-ink) !important;
+  accent-color: var(--sticky-ink-soft) !important;
+}
+html[data-sticky-backdrop] body :is(img, picture, video, canvas, iframe, embed, object) {
+  opacity: 0.14 !important;
+  filter: grayscale(1) !important;
+}
+html[data-sticky-backdrop] body svg {
+  opacity: 0.45 !important;
+}
+html[data-sticky-backdrop] ::selection {
+  background: rgba(var(--sticky-line-rgb, 128, 128, 128), 0.32) !important;
+}
+html[data-sticky-backdrop] ::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+}
+`;
 const AUTO_HIDE_VALUES = ["off", "cover", "fold"];
 const SKIN_VALUES = ["sheet", "notepad", "code", "mail"];
 const MODE_VALUES = ["reader", "disguise", "ticker"];
@@ -125,10 +181,13 @@ function pickDominantColor(samples) {
         b: Math.round(best.b / best.count)
     };
 }
-async function sampleBackdropColor(bounds) {
+// Captures the display at full resolution and reads, for every DIP row and column of the window,
+// a few pixels just outside it. Nothing inside the window is read: the capture would only show
+// the window itself.
+async function captureRing(bounds) {
     const display = electron_1.screen.getDisplayMatching(bounds);
     const displayBounds = display.bounds;
-    const scale = Math.min(1, SAMPLE_THUMB_MAX_WIDTH / Math.max(1, displayBounds.width));
+    const scale = display.scaleFactor || 1;
     const sources = await electron_1.desktopCapturer.getSources({
         types: ["screen"],
         thumbnailSize: {
@@ -142,40 +201,45 @@ async function sampleBackdropColor(bounds) {
     if (!source || source.thumbnail.isEmpty()) {
         return null;
     }
-    const size = source.thumbnail.getSize();
+    const fullSize = source.thumbnail.getSize();
+    const scaleX = fullSize.width / displayBounds.width;
+    const scaleY = fullSize.height / displayBounds.height;
+    const reach = stealth_backdrop_1.RING_REACH_PX;
+    // Only the ring is needed, so crop before copying the bitmap out.
+    const cropLeft = Math.max(0, Math.floor((bounds.x - reach - displayBounds.x) * scaleX));
+    const cropTop = Math.max(0, Math.floor((bounds.y - reach - displayBounds.y) * scaleY));
+    const cropRight = Math.min(fullSize.width, Math.ceil((bounds.x + bounds.width + reach - displayBounds.x) * scaleX));
+    const cropBottom = Math.min(fullSize.height, Math.ceil((bounds.y + bounds.height + reach - displayBounds.y) * scaleY));
+    if (cropRight - cropLeft < 2 || cropBottom - cropTop < 2) {
+        return null;
+    }
+    const cropped = source.thumbnail.crop({
+        x: cropLeft,
+        y: cropTop,
+        width: cropRight - cropLeft,
+        height: cropBottom - cropTop
+    });
+    const size = cropped.getSize();
     // Electron 43+ converts to sRGB by default, which is the space the CSS colours we paint are in.
-    const bitmap = source.thumbnail.toBitmap();
+    const bitmap = cropped.toBitmap();
     if (size.width < 2 || size.height < 2 || bitmap.length < size.width * size.height * 4) {
         return null;
     }
     const stride = Math.floor(bitmap.length / size.height);
-    const scaleX = size.width / displayBounds.width;
-    const scaleY = size.height / displayBounds.height;
-    const left = Math.floor((bounds.x - displayBounds.x) * scaleX);
-    const top = Math.floor((bounds.y - displayBounds.y) * scaleY);
-    const right = Math.ceil((bounds.x + bounds.width - displayBounds.x) * scaleX);
-    const bottom = Math.ceil((bounds.y + bounds.height - displayBounds.y) * scaleY);
-    const samples = [];
+    // (x, y) in screen DIP; null when that pixel is off the display.
     const readPixel = (x, y) => {
-        if (x < 0 || y < 0 || x >= size.width || y >= size.height) {
-            return;
+        const px = Math.floor((x - displayBounds.x + 0.5) * scaleX) - cropLeft;
+        const py = Math.floor((y - displayBounds.y + 0.5) * scaleY) - cropTop;
+        if (x < displayBounds.x || y < displayBounds.y
+            || x >= displayBounds.x + displayBounds.width || y >= displayBounds.y + displayBounds.height
+            || px < 0 || py < 0 || px >= size.width || py >= size.height) {
+            return null;
         }
-        const offset = (y * stride) + (x * 4);
+        const offset = (py * stride) + (px * 4);
         // NativeImage bitmaps are BGRA on Windows.
-        samples.push({ b: bitmap[offset], g: bitmap[offset + 1], r: bitmap[offset + 2] });
+        return { b: bitmap[offset], g: bitmap[offset + 1], r: bitmap[offset + 2] };
     };
-    for (let band = 0; band < SAMPLE_BAND_PX; band += 1) {
-        const outward = SAMPLE_GAP_PX + band;
-        for (let x = left; x < right; x += 2) {
-            readPixel(x, top - outward);
-            readPixel(x, bottom + outward);
-        }
-        for (let y = top; y < bottom; y += 2) {
-            readPixel(left - outward, y);
-            readPixel(right + outward, y);
-        }
-    }
-    return pickDominantColor(samples);
+    return (0, stealth_backdrop_1.readRing)(bounds, readPixel);
 }
 function buildCoverScript(state) {
     return `window.__stickyCover && window.__stickyCover(${JSON.stringify({ ...state, durationMs: COVER_FADE_MS })});`;
@@ -185,6 +249,12 @@ function createStealthController(host) {
     let mode = "reader";
     let palette = null;
     let sampledColor = null;
+    let backdrop = null;
+    let backdropSignature = "";
+    let backdropRevision = 0;
+    let readerGrid = null;
+    let readerSentKey = "";
+    let readerTransparent = false;
     let covered = false;
     let autoFolded = false;
     let inside = true;
@@ -199,6 +269,15 @@ function createStealthController(host) {
     let debugColorPinned = false;
     let coverView = null;
     let coverReady = false;
+    let samplerView = null;
+    let samplerReady = false;
+    let samplerBrokenUntil = 0;
+    let samplerGeneration = 0;
+    let samplerSentKey = "";
+    let samplerWatchdog = null;
+    let samplerPermissionsSet = false;
+    let samplerSynthetic = null;
+    const samplerSources = new Map();
     let disguiseWindowActive = false;
     let attachedWindow = null;
     function getLiveWindow() {
@@ -209,7 +288,40 @@ function createStealthController(host) {
         return window.isVisible() && !window.isMinimized();
     }
     function buildState() {
-        return { palette, covered, autoFolded };
+        return { palette, backdrop, covered, autoFolded };
+    }
+    function buildReaderBackdrop() {
+        if (!readerGrid || !backdrop) {
+            return null;
+        }
+        const bounds = host.getReaderBounds();
+        return {
+            ...readerGrid,
+            image: backdrop.image,
+            width: backdrop.width,
+            height: backdrop.height,
+            originX: Math.round(bounds?.x ?? 0),
+            originY: Math.round(bounds?.y ?? 0)
+        };
+    }
+    function sendReaderBackdrop(force) {
+        const readerContents = host.getReaderContents();
+        const model = buildReaderBackdrop();
+        const key = model ? `${model.revision}@${model.originX},${model.originY}` : "none";
+        if (!force && key === readerSentKey) {
+            return;
+        }
+        readerSentKey = key;
+        if (readerContents && !readerContents.isDestroyed()) {
+            readerContents.send("stealth:backdrop", model);
+        }
+    }
+    function syncReaderTransparency() {
+        const transparent = Boolean(backdrop);
+        if (transparent !== readerTransparent) {
+            readerTransparent = transparent;
+            host.setReaderTransparent(transparent);
+        }
     }
     function broadcastState() {
         const window = getLiveWindow();
@@ -228,6 +340,8 @@ function createStealthController(host) {
         if (readerContents && !readerContents.isDestroyed()) {
             readerContents.send("stealth:palette", palette);
         }
+        sendReaderBackdrop(true);
+        syncReaderTransparency();
         const panelView = host.getPanelView();
         if (panelView && !panelView.webContents.isDestroyed()) {
             try {
@@ -302,6 +416,7 @@ function createStealthController(host) {
                     void coverView.webContents.executeJavaScript(buildCoverScript({
                         visible: false,
                         color: palette?.paper ?? host.defaultPaper,
+                        image: "",
                         opacity: 0
                     })).catch(() => undefined);
                 }
@@ -323,6 +438,8 @@ function createStealthController(host) {
             void view.webContents.executeJavaScript(buildCoverScript({
                 visible: true,
                 color: palette?.paper ?? host.defaultPaper,
+                // With a rebuilt backdrop the cover paints the whole picture, so the window reads as screen.
+                image: backdrop?.image ?? "",
                 opacity: settings.coverOpacity
             })).catch(() => undefined);
         }
@@ -457,15 +574,113 @@ function createStealthController(host) {
         revealNow();
     }
     // ---------- camouflage ----------
+    function clearBackdrop() {
+        if (!backdrop && !readerGrid) {
+            return false;
+        }
+        backdrop = null;
+        backdropSignature = "";
+        readerGrid = null;
+        return true;
+    }
+    // Busy backdrops (photos, dense text) have no flat colours to extend: fall back to one colour.
     function applySampledColor(rgb) {
         if (!rgb) {
             return false;
         }
-        if (sampledColor && palette && colorDistance(sampledColor, rgb) < CAMOUFLAGE_MIN_CHANGE) {
+        const hadBackdrop = clearBackdrop();
+        if (!hadBackdrop && sampledColor && palette && colorDistance(sampledColor, rgb) < CAMOUFLAGE_MIN_CHANGE) {
             return false;
         }
         sampledColor = rgb;
         palette = computeStealthPalette(rgb);
+        broadcastState();
+        return true;
+    }
+    // The cell's most common colour, so a 1px rule crossing it does not decide the ink.
+    function dominantInCell(estimate, left, top, cell) {
+        const counts = new Map();
+        let best = null;
+        for (let dy = 1; dy < cell; dy += 2) {
+            for (let dx = 1; dx < cell; dx += 2) {
+                const color = estimate.colorAt(left + dx, top + dy);
+                const key = (color.r << 16) | (color.g << 8) | color.b;
+                const entry = counts.get(key) ?? { count: 0, color };
+                entry.count += 1;
+                counts.set(key, entry);
+                if (!best || entry.count > best.count) {
+                    best = entry;
+                }
+            }
+        }
+        return best ? best.color : estimate.colorAt(left + (cell / 2), top + (cell / 2));
+    }
+    function buildReaderGrid(estimate, revision) {
+        const cell = BACKDROP_CELL_PX;
+        const cols = Math.max(1, Math.ceil(estimate.width / cell));
+        const rows = Math.max(1, Math.ceil(estimate.height / cell));
+        const palettes = [];
+        const indexByKey = new Map();
+        const cells = new Array(cols * rows);
+        for (let row = 0; row < rows; row += 1) {
+            for (let col = 0; col < cols; col += 1) {
+                const color = dominantInCell(estimate, col * cell, row * cell, cell);
+                // Gradients would make a palette per cell; a 6-bit key keeps the list short.
+                const key = ((color.r >> 2) << 12) | ((color.g >> 2) << 6) | (color.b >> 2);
+                let index = indexByKey.get(key);
+                if (index === undefined) {
+                    index = palettes.length;
+                    palettes.push(computeStealthPalette(color));
+                    indexByKey.set(key, index);
+                }
+                cells[(row * cols) + col] = index;
+            }
+        }
+        return { revision, cell, cols, rows, palettes, cells };
+    }
+    // The title bar sits on the top band, so the shell's palette follows the most common colour there.
+    function pickChromeColor(estimate) {
+        const counts = new Map();
+        const bandHeight = Math.min(CHROME_BAND_PX, estimate.height);
+        for (let y = 2; y < bandHeight; y += 6) {
+            for (let x = 2; x < estimate.width; x += 6) {
+                const color = estimate.colorAt(x, y);
+                const key = (color.r << 16) | (color.g << 8) | color.b;
+                const entry = counts.get(key) ?? { count: 0, color };
+                entry.count += 1;
+                counts.set(key, entry);
+            }
+        }
+        let best = null;
+        counts.forEach((entry) => {
+            if (!best || entry.count > best.count) {
+                best = entry;
+            }
+        });
+        return best?.color ?? estimate.colorAt(0, 0);
+    }
+    function applyBackdropEstimate(estimate) {
+        if (backdrop && palette && estimate.signature === backdropSignature) {
+            return false;
+        }
+        const image = electron_1.nativeImage.createFromBitmap(estimate.toBgra(), {
+            width: estimate.width,
+            height: estimate.height
+        });
+        if (image.isEmpty()) {
+            return false;
+        }
+        backdropRevision += 1;
+        backdropSignature = estimate.signature;
+        backdrop = {
+            revision: backdropRevision,
+            image: image.toDataURL(),
+            width: estimate.width,
+            height: estimate.height
+        };
+        readerGrid = buildReaderGrid(estimate, backdropRevision);
+        sampledColor = pickChromeColor(estimate);
+        palette = computeStealthPalette(sampledColor);
         broadcastState();
         return true;
     }
@@ -476,7 +691,14 @@ function createStealthController(host) {
         }
         sampling = true;
         try {
-            const changed = applySampledColor(await sampleBackdropColor(window.getBounds()));
+            const capture = await captureRing(window.getContentBounds());
+            let changed = false;
+            if (capture && settings.camouflage && !debugColorPinned) {
+                const estimate = (0, stealth_backdrop_1.estimateBackdrop)(capture.ring);
+                changed = estimate
+                    ? applyBackdropEstimate(estimate)
+                    : applySampledColor(pickDominantColor(capture.samples));
+            }
             stableSamples = changed ? 0 : stableSamples + 1;
         }
         catch (error) {
@@ -497,6 +719,10 @@ function createStealthController(host) {
         const delay = stableSamples >= CAMOUFLAGE_STABLE_SAMPLES ? CAMOUFLAGE_IDLE_SAMPLE_MS : CAMOUFLAGE_SAMPLE_MS;
         sampleTimer = setTimeout(() => {
             sampleTimer = null;
+            if (samplerUsable()) {
+                syncCamouflage();
+                return;
+            }
             void sampleOnce().finally(scheduleNextSample);
         }, delay);
     }
@@ -513,15 +739,250 @@ function createStealthController(host) {
             void sampleOnce();
         }, CAMOUFLAGE_MOVE_DEBOUNCE_MS);
     }
-    function syncCamouflage() {
-        if (settings.camouflage && host.enabled) {
-            if (!sampleTimer) {
-                stableSamples = 0;
-                void sampleOnce();
-                scheduleNextSample();
+    // ---------- streaming sampler ----------
+    // Debug hooks pin a backdrop; the sampler pauses so the pinned one stays.
+    function setDebugPinned(pinned) {
+        debugColorPinned = pinned;
+        pushSamplerConfig();
+    }
+    function samplerUsable() {
+        return Date.now() >= samplerBrokenUntil;
+    }
+    function samplerWanted(window) {
+        return settings.camouflage && host.enabled && !debugColorPinned && isWindowShowing(window);
+    }
+    function clearSamplerWatchdog() {
+        if (samplerWatchdog) {
+            clearTimeout(samplerWatchdog);
+            samplerWatchdog = null;
+        }
+    }
+    function ensureSampler(window) {
+        if (samplerView && !samplerView.webContents.isDestroyed()) {
+            return samplerView;
+        }
+        const samplerSession = electron_1.session.fromPartition(SAMPLER_PARTITION);
+        if (!samplerPermissionsSet) {
+            samplerPermissionsSet = true;
+            // Only the local sampler page lives in this session: it gets the display feed and nothing else.
+            // Electron asks for a desktop feed as "display-capture" and checks it as "media".
+            samplerSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === "display-capture"));
+            samplerSession.setPermissionCheckHandler((_contents, permission) => permission === "display-capture" || permission === "media");
+        }
+        const view = new electron_1.WebContentsView({
+            webPreferences: {
+                preload: node_path_1.default.join(host.appRoot, "renderer", "camo-sampler-preload.js"),
+                contextIsolation: true,
+                nodeIntegration: false,
+                // The preload shares the ring reader with the main process (../stealth-backdrop).
+                sandbox: false,
+                spellcheck: false,
+                backgroundThrottling: false,
+                session: samplerSession
+            }
+        });
+        samplerView = view;
+        samplerReady = false;
+        samplerSentKey = "";
+        view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+        view.setVisible(false);
+        window.contentView.addChildView(view);
+        view.webContents.ipc.on("camo-sampler:ring", (_event, payload) => handleSamplerRing(view, payload));
+        view.webContents.ipc.on("camo-sampler:status", (_event, payload) => handleSamplerStatus(view, payload));
+        view.webContents.on("did-finish-load", () => {
+            if (samplerView === view) {
+                samplerReady = true;
+                pushSamplerConfig();
+            }
+        });
+        view.webContents.on("render-process-gone", (_event, details) => {
+            if (samplerView === view) {
+                failSampler("render-process-gone", details.reason);
+            }
+        });
+        void view.webContents.loadFile(node_path_1.default.join(host.appRoot, "renderer", "camo-sampler.html")).catch((error) => {
+            if (samplerView === view) {
+                failSampler("load-failed", error instanceof Error ? error.message : String(error));
+            }
+        });
+        return view;
+    }
+    function destroySampler() {
+        clearSamplerWatchdog();
+        const view = samplerView;
+        samplerView = null;
+        samplerReady = false;
+        samplerSentKey = "";
+        if (!view) {
+            return;
+        }
+        const window = getLiveWindow();
+        try {
+            window?.contentView.removeChildView(view);
+        }
+        catch {
+            // The window is already going away.
+        }
+        if (!view.webContents.isDestroyed()) {
+            view.webContents.close();
+        }
+    }
+    function failSampler(reason, detail) {
+        host.log("stealth-sampler-fallback", { reason, detail: detail ?? null });
+        samplerBrokenUntil = Date.now() + SAMPLER_RETRY_MS;
+        destroySampler();
+        syncCamouflage();
+    }
+    async function resolveSourceId(displayId) {
+        if (samplerSynthetic) {
+            return SAMPLER_SYNTHETIC_SOURCE;
+        }
+        const cached = samplerSources.get(displayId);
+        if (cached) {
+            return cached;
+        }
+        const sources = await electron_1.desktopCapturer.getSources({
+            types: ["screen"],
+            thumbnailSize: { width: 0, height: 0 },
+            fetchWindowIcons: false
+        });
+        const source = sources.find((candidate) => candidate.display_id === String(displayId))
+            ?? (sources.length === 1 ? sources[0] : null);
+        if (source) {
+            samplerSources.set(displayId, source.id);
+        }
+        return source?.id ?? null;
+    }
+    // Tells the sampler where the window is. A new place or display starts a new generation; rings
+    // from an older generation are ignored.
+    function pushSamplerConfig() {
+        const window = getLiveWindow();
+        const view = samplerView;
+        if (!window || !view || !samplerReady || view.webContents.isDestroyed()) {
+            return;
+        }
+        if (!samplerWanted(window)) {
+            if (samplerSentKey !== "paused") {
+                samplerSentKey = "paused";
+                clearSamplerWatchdog();
+                view.webContents.send("camo-sampler:config", null);
             }
             return;
         }
+        const displayId = electron_1.screen.getDisplayMatching(window.getContentBounds()).id;
+        void resolveSourceId(displayId).then((sourceId) => {
+            const liveWindow = getLiveWindow();
+            if (samplerView !== view || view.webContents.isDestroyed() || !liveWindow || !samplerWanted(liveWindow)) {
+                return;
+            }
+            const bounds = liveWindow.getContentBounds();
+            const display = electron_1.screen.getDisplayMatching(bounds);
+            if (display.id !== displayId) {
+                pushSamplerConfig();
+                return;
+            }
+            if (!sourceId) {
+                failSampler("no-capture-source");
+                return;
+            }
+            // The synthetic picture travels on its own channel so changing it is like the screen changing:
+            // no new generation, no settling wait.
+            view.webContents.send("camo-sampler:synthetic", samplerSynthetic);
+            const key = JSON.stringify([sourceId, bounds, display.bounds, display.scaleFactor]);
+            if (key === samplerSentKey) {
+                return;
+            }
+            samplerSentKey = key;
+            samplerGeneration += 1;
+            view.webContents.send("camo-sampler:config", {
+                generation: samplerGeneration,
+                sourceId,
+                bounds,
+                display: display.bounds,
+                scaleFactor: display.scaleFactor,
+                settleMs: SAMPLER_SETTLE_MS
+            });
+            clearSamplerWatchdog();
+            const generation = samplerGeneration;
+            samplerWatchdog = setTimeout(() => {
+                samplerWatchdog = null;
+                if (samplerView === view && samplerGeneration === generation) {
+                    failSampler("no-ring", { timeoutMs: SAMPLER_FIRST_RING_TIMEOUT_MS });
+                }
+            }, SAMPLER_FIRST_RING_TIMEOUT_MS);
+        }).catch((error) => {
+            if (samplerView === view) {
+                failSampler("source-lookup-failed", error instanceof Error ? error.message : String(error));
+            }
+        });
+    }
+    function readSamplerRing(value, width, height) {
+        const ring = value;
+        if (!ring || typeof ring !== "object" || ring.width !== width || ring.height !== height) {
+            return null;
+        }
+        const isSample = (sample) => sample === null || (Boolean(sample) && typeof sample === "object"
+            && ["r", "g", "b"].every((key) => {
+                const part = sample[key];
+                return Number.isInteger(part) && Number(part) >= 0 && Number(part) <= 255;
+            }));
+        const edgeOk = (edge, length) => Array.isArray(edge) && edge.length === length && edge.every(isSample);
+        return edgeOk(ring.left, height) && edgeOk(ring.right, height) && edgeOk(ring.top, width) && edgeOk(ring.bottom, width)
+            && edgeOk(ring.flatLeft, height) && edgeOk(ring.flatRight, height) && edgeOk(ring.flatTop, width) && edgeOk(ring.flatBottom, width)
+            ? ring
+            : null;
+    }
+    function handleSamplerRing(view, payload) {
+        const window = getLiveWindow();
+        const value = payload;
+        if (samplerView !== view || !window || !value || value.generation !== samplerGeneration) {
+            return;
+        }
+        clearSamplerWatchdog();
+        if (!settings.camouflage || debugColorPinned) {
+            return;
+        }
+        const bounds = window.getContentBounds();
+        const ring = readSamplerRing(value.ring, Math.round(bounds.width), Math.round(bounds.height));
+        if (!ring) {
+            return;
+        }
+        try {
+            const estimate = (0, stealth_backdrop_1.estimateBackdrop)(ring);
+            if (estimate) {
+                applyBackdropEstimate(estimate);
+            }
+            else {
+                const samples = [...ring.left, ...ring.right, ...ring.top, ...ring.bottom].filter((sample) => Boolean(sample));
+                applySampledColor(pickDominantColor(samples));
+            }
+        }
+        catch (error) {
+            host.log("stealth-sample-failed", { message: error instanceof Error ? error.message : String(error) });
+        }
+    }
+    function handleSamplerStatus(view, payload) {
+        if (samplerView !== view) {
+            return;
+        }
+        const value = payload;
+        if (value?.state === "streaming") {
+            host.log("stealth-sampler-streaming", { source: value.source ?? null });
+            return;
+        }
+        if (value?.state === "error") {
+            failSampler("stream-error", typeof value.message === "string" ? value.message : null);
+        }
+    }
+    // Window moved, resized, shown or hidden.
+    function onWindowGeometry() {
+        if (samplerView) {
+            pushSamplerConfig();
+            return;
+        }
+        scheduleMoveSample();
+    }
+    function stopPeriodicSampling() {
         if (sampleTimer) {
             clearTimeout(sampleTimer);
             sampleTimer = null;
@@ -530,9 +991,30 @@ function createStealthController(host) {
             clearTimeout(moveSampleTimer);
             moveSampleTimer = null;
         }
-        if (palette || sampledColor) {
+    }
+    function syncCamouflage() {
+        const window = getLiveWindow();
+        if (settings.camouflage && host.enabled) {
+            if (window && samplerUsable()) {
+                stopPeriodicSampling();
+                ensureSampler(window);
+                pushSamplerConfig();
+                return;
+            }
+            destroySampler();
+            if (!sampleTimer) {
+                stableSamples = 0;
+                void sampleOnce();
+                scheduleNextSample();
+            }
+            return;
+        }
+        destroySampler();
+        stopPeriodicSampling();
+        if (palette || sampledColor || backdrop) {
             palette = null;
             sampledColor = null;
+            clearBackdrop();
             broadcastState();
         }
     }
@@ -581,16 +1063,52 @@ function createStealthController(host) {
             coverReady = false;
             window.on("resize", () => {
                 layoutCover();
+                // A new size needs a new backdrop picture.
+                onWindowGeometry();
             });
-            window.on("move", scheduleMoveSample);
-            // Switching apps usually changes what sits behind the memo.
-            window.on("blur", scheduleMoveSample);
-            window.on("focus", scheduleMoveSample);
-            window.on("restore", () => void sampleOnce());
-            window.on("show", () => void sampleOnce());
+            window.on("move", onWindowGeometry);
+            // Switching apps usually changes what sits behind the memo. The streaming sampler sees that
+            // by itself; the periodic fallback takes a fresh sample.
+            window.on("blur", () => {
+                if (!samplerView) {
+                    scheduleMoveSample();
+                }
+            });
+            window.on("focus", () => {
+                if (!samplerView) {
+                    scheduleMoveSample();
+                }
+            });
+            window.on("restore", () => {
+                if (samplerView) {
+                    pushSamplerConfig();
+                }
+                else {
+                    void sampleOnce();
+                }
+            });
+            window.on("show", () => {
+                if (samplerView) {
+                    pushSamplerConfig();
+                }
+                else {
+                    void sampleOnce();
+                }
+            });
+            window.on("hide", () => pushSamplerConfig());
             window.on("minimize", () => {
                 clearHideTimers();
+                pushSamplerConfig();
             });
+            // Display layout changes can renumber capture sources.
+            const forgetSources = () => {
+                samplerSources.clear();
+                samplerSentKey = "";
+                pushSamplerConfig();
+            };
+            electron_1.screen.on("display-added", forgetSources);
+            electron_1.screen.on("display-removed", forgetSources);
+            electron_1.screen.on("display-metrics-changed", forgetSources);
             window.on("closed", () => {
                 if (presenceTimer) {
                     clearInterval(presenceTimer);
@@ -605,6 +1123,10 @@ function createStealthController(host) {
                     moveSampleTimer = null;
                 }
                 clearHideTimers();
+                destroySampler();
+                electron_1.screen.removeListener("display-added", forgetSources);
+                electron_1.screen.removeListener("display-removed", forgetSources);
+                electron_1.screen.removeListener("display-metrics-changed", forgetSources);
                 coverView = null;
                 coverReady = false;
                 attachedWindow = null;
@@ -647,6 +1169,12 @@ function createStealthController(host) {
         getPalette() {
             return palette;
         },
+        getReaderBackdrop() {
+            return buildReaderBackdrop();
+        },
+        syncReaderBackdrop() {
+            sendReaderBackdrop(false);
+        },
         debugSetPresence(nextInside) {
             if (!host.debugHooks) {
                 return;
@@ -660,15 +1188,97 @@ function createStealthController(host) {
             if (!host.debugHooks) {
                 return;
             }
-            debugColorPinned = rgb !== null;
+            setDebugPinned(rgb !== null);
             if (!rgb) {
                 sampledColor = null;
                 palette = null;
+                clearBackdrop();
                 broadcastState();
                 return;
             }
             sampledColor = null;
             applySampledColor(rgb);
+        },
+        debugBackdrop(spec) {
+            // Pins a synthetic two-band backdrop (above/below splitY) so checks do not depend on the screen.
+            const window = getLiveWindow();
+            if (!host.debugHooks || !window) {
+                return;
+            }
+            const value = spec;
+            const isRgb = (candidate) => Boolean(candidate)
+                && typeof candidate === "object"
+                && ["r", "g", "b"].every((key) => Number.isFinite(candidate[key]));
+            const content = window.getContentBounds();
+            // A whole synthetic ring (a table, rule lines, faint bands): edges sized to the window.
+            const ringSpec = value?.ring;
+            if (ringSpec && typeof ringSpec === "object") {
+                const edge = (key, length) => {
+                    const list = Array.isArray(ringSpec[key]) ? ringSpec[key] : [];
+                    return Array.from({ length }, (_unused, index) => (isRgb(list[index]) ? list[index] : null));
+                };
+                const estimate = (0, stealth_backdrop_1.estimateBackdrop)({
+                    width: content.width,
+                    height: content.height,
+                    left: edge("left", content.height),
+                    right: edge("right", content.height),
+                    top: edge("top", content.width),
+                    bottom: edge("bottom", content.width),
+                    flatLeft: edge("flatLeft", content.height),
+                    flatRight: edge("flatRight", content.height),
+                    flatTop: edge("flatTop", content.width),
+                    flatBottom: edge("flatBottom", content.width)
+                });
+                setDebugPinned(true);
+                if (estimate) {
+                    applyBackdropEstimate(estimate);
+                }
+                return;
+            }
+            if (!value || !isRgb(value.above) || !isRgb(value.below) || !Number.isFinite(value.splitY)) {
+                setDebugPinned(false);
+                sampledColor = null;
+                palette = null;
+                clearBackdrop();
+                broadcastState();
+                return;
+            }
+            const splitY = Number(value.splitY);
+            const above = value.above;
+            const below = value.below;
+            const rows = Array.from({ length: content.height }, (_unused, row) => (row < splitY ? above : below));
+            const ring = {
+                width: content.width,
+                height: content.height,
+                left: rows,
+                right: rows,
+                top: Array.from({ length: content.width }, () => above),
+                bottom: Array.from({ length: content.width }, () => below),
+                flatLeft: rows,
+                flatRight: rows,
+                flatTop: Array.from({ length: content.width }, () => above),
+                flatBottom: Array.from({ length: content.width }, () => below)
+            };
+            const estimate = (0, stealth_backdrop_1.estimateBackdrop)(ring);
+            setDebugPinned(true);
+            if (estimate) {
+                applyBackdropEstimate(estimate);
+            }
+        },
+        debugSampler(spec) {
+            if (!host.debugHooks) {
+                return;
+            }
+            const value = spec;
+            const isRgb = (candidate) => Boolean(candidate)
+                && typeof candidate === "object"
+                && ["r", "g", "b"].every((key) => Number.isInteger(candidate[key]));
+            samplerSynthetic = value && isRgb(value.above) && isRgb(value.below) && Number.isFinite(value.splitY)
+                ? { splitY: Number(value.splitY), above: value.above, below: value.below }
+                : null;
+            // A debug run may follow a real-screen failure on this machine: give the feed a fresh try.
+            samplerBrokenUntil = 0;
+            syncCamouflage();
         }
     };
 }

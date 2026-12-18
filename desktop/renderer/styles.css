@@ -1234,6 +1234,52 @@ body.is-camo-dark {
   color-scheme: dark;
 }
 
+/* Camouflage with a rebuilt backdrop: the picture is the window. Every shell surface is clear,
+   the brand goes away, and the controls stay faint until the pointer is on the title bar. */
+body.has-backdrop {
+  background: var(--stealth-backdrop) 0 0 / 100vw 100vh no-repeat, var(--paper);
+}
+
+body.has-backdrop .note,
+body.has-backdrop .browser-stage,
+body.has-backdrop .reader-stage-host,
+body.has-backdrop .stage-placeholder,
+body.has-backdrop .stage-cover {
+  background: transparent;
+  box-shadow: none;
+}
+
+body.has-backdrop .title-hit-area {
+  box-shadow: none;
+}
+
+body.has-backdrop .title-icon {
+  visibility: hidden;
+}
+
+body.has-backdrop .title-copy:not(.is-stealth-flash) {
+  opacity: 0;
+}
+
+/* Controls are invisible until the pointer reaches the title bar. */
+body.has-backdrop .window-dots {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+body.has-backdrop .browser-toolbar:hover .window-dots,
+body.has-backdrop .window-dots:focus-within {
+  opacity: 1;
+}
+
+body.has-backdrop .window-dot:not(:hover):not(.is-active) {
+  background: transparent;
+}
+
+body.has-backdrop .stage-placeholder h2 {
+  color: var(--ink-soft);
+}
+
 /* ---------- Stealth: disguise screen ---------- */
 .disguise-layer {
   display: none;

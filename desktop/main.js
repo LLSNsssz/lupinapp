@@ -100,6 +100,8 @@ let visibleWindowCache = null;
 const DEFAULT_PAPER_COLOR = "#f6efb6";
 const DEFAULT_WINDOW_TITLE = "Sticky Lupin Desktop";
 const IS_STEALTH_VERIFY = process.env.STICKY_STEALTH_VERIFY === "1";
+// While camouflage paints a rebuilt backdrop, the reader view is transparent so it shows through.
+let readerBackdropTransparent = false;
 const stealth = (0, stealth_1.createStealthController)({
     appRoot: APP_ROOT,
     defaultTitle: DEFAULT_WINDOW_TITLE,
@@ -112,6 +114,11 @@ const stealth = (0, stealth_1.createStealthController)({
         const readerView = mainWindow?.readerView;
         return readerView && !readerView.webContents.isDestroyed() ? readerView.webContents : null;
     },
+    getReaderBounds: () => mainWindow?.readerBounds ?? null,
+    setReaderTransparent: (transparent) => {
+        readerBackdropTransparent = transparent;
+        applyReaderBackground(mainWindow?.readerView ?? null);
+    },
     getPanelView: () => overlayPanelView,
     isCollapsed: () => Boolean(mainWindow?.stickyState?.collapsed),
     toggleCollapsed: () => {
@@ -122,7 +129,8 @@ const stealth = (0, stealth_1.createStealthController)({
     log: (event, payload) => appendStartupLog(event, payload)
 });
 const readingPositions = (0, reading_position_1.createReadingPositionStore)(node_path_1.default.join(RUNTIME_ROOT, "reading-positions.json"), (event, payload) => appendStartupLog(event, payload));
-const hasSingleInstanceLock = IS_RELEASE_VERIFY ? true : electron_1.app.requestSingleInstanceLock();
+// Verification runs use their own runtime root, so they may run beside an open app.
+const hasSingleInstanceLock = IS_RELEASE_VERIFY || IS_STEALTH_VERIFY ? true : electron_1.app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
     electron_1.app.quit();
 }
@@ -134,6 +142,11 @@ electron_1.app.setPath("sessionData", RUNTIME_PATHS.sessionData);
 electron_1.app.setPath("logs", RUNTIME_PATHS.logs);
 electron_1.app.commandLine.appendSwitch("disk-cache-dir", RUNTIME_PATHS.cache);
 electron_1.app.commandLine.appendSwitch("media-cache-dir", RUNTIME_PATHS.mediaCache);
+// Camouflage keeps a live feed of the display behind the memo. Chromium may use Windows Graphics
+// Capture for that, which makes Windows draw a yellow frame around the whole screen while it runs;
+// the desktop-duplication capturer it used before shows nothing. Earlier --disable-features
+// values (a test run's, say) are kept.
+electron_1.app.commandLine.appendSwitch("disable-features", [electron_1.app.commandLine.getSwitchValue("disable-features"), "AllowWgcScreenCapturer"].filter(Boolean).join(","));
 if (startupStatus.softwareRendering) {
     electron_1.app.disableHardwareAcceleration();
 }
@@ -1243,6 +1256,17 @@ function discardReaderView(parent, view) {
         view.webContents.close();
     }
 }
+function applyReaderBackground(readerView) {
+    if (!readerView || readerView.webContents.isDestroyed()) {
+        return;
+    }
+    try {
+        readerView.setBackgroundColor(readerBackdropTransparent ? "#00000000" : "#ffffff");
+    }
+    catch {
+        // The view may be closing.
+    }
+}
 function setReaderBounds(window, bounds) {
     const nextBounds = normalizeReaderBounds(bounds);
     window.readerBounds = nextBounds;
@@ -1250,6 +1274,9 @@ function setReaderBounds(window, bounds) {
         return;
     }
     window.readerView.setBounds(nextBounds);
+    if (window === mainWindow) {
+        stealth.syncReaderBackdrop();
+    }
     window.readerView.setVisible(!window.readerRecovering
         && !window.readerRecoveryStopped
         && Boolean(window.readerVisible)
@@ -1402,6 +1429,7 @@ function createReaderView(window, recovering = false) {
     const generation = (window.readerGeneration ?? 0) + 1;
     window.readerGeneration = generation;
     window.readerView = readerView;
+    applyReaderBackground(readerView);
     window.readerLoading = recovering && Boolean(window.readerDesiredUrl);
     window.readerBounds ??= createDefaultReaderBounds();
     window.readerVisible ??= false;
@@ -1418,6 +1446,13 @@ function createReaderView(window, recovering = false) {
         if (!isUsableReaderView(window, readerView, generation)) {
             return;
         }
+        // User-origin CSS outranks the site's !important rules. It stays inert until the reader
+        // preload marks the page with data-sticky-backdrop.
+        readerView.webContents.insertCSS(stealth_1.STEALTH_READER_BACKDROP_CSS, { cssOrigin: "user" }).catch((error) => {
+            appendStartupLog("stealth-reader-css-failed", {
+                message: error instanceof Error ? error.message : String(error)
+            });
+        });
         sendReaderEvent(window, "dom-ready");
     });
     readerView.webContents.on("did-start-navigation", (details) => {
@@ -1517,6 +1552,11 @@ function createWindow() {
         backgroundColor: DEFAULT_PAPER_COLOR,
         icon: APP_ICON_PATH,
         roundedCorners: true,
+        // Without the thick frame Windows draws no drop shadow or 1px border around the memo.
+        // Camouflage needs that: the shadow is what gives the window away on a plain backdrop,
+        // and Windows only lets it be turned off when the window is created. Resizing still works
+        // from the window's inner edge.
+        thickFrame: false,
         title: DEFAULT_WINDOW_TITLE,
         webPreferences: {
             preload: node_path_1.default.join(APP_ROOT, "preload.js"),
@@ -2070,11 +2110,21 @@ function handleStealthGetPalette(event) {
     // Reader and panel preloads ask synchronously so the first paint already uses the palette.
     event.returnValue = stealth.getPalette();
 }
+function handleStealthGetBackdrop(event) {
+    // The reader preload asks synchronously so a page loaded mid-camouflage paints right away.
+    event.returnValue = isMainReaderSender(event) ? stealth.getReaderBackdrop() : null;
+}
 function handleStealthDebug(event, value) {
     if (!IS_STEALTH_VERIFY || !isMainShellSender(event) || !value || typeof value !== "object") {
         return;
     }
     const payload = value;
+    if ("backdrop" in payload) {
+        stealth.debugBackdrop(payload.backdrop);
+    }
+    if ("sampler" in payload) {
+        stealth.debugSampler(payload.sampler);
+    }
     if (payload.presence === "inside" || payload.presence === "outside" || payload.presence === "real") {
         stealth.debugSetPresence(payload.presence === "real" ? null : payload.presence === "inside");
     }
@@ -2272,6 +2322,7 @@ if (hasSingleInstanceLock) {
         electron_1.ipcMain.on("stealth:set-mode", handleStealthSetMode);
         electron_1.ipcMain.on("stealth:set-disguise-window", handleStealthSetDisguiseWindow);
         electron_1.ipcMain.on("stealth:get-palette", handleStealthGetPalette);
+        electron_1.ipcMain.on("stealth:get-backdrop", handleStealthGetBackdrop);
         electron_1.ipcMain.on("stealth:debug", handleStealthDebug);
         electron_1.ipcMain.handle("stealth:get-state", handleStealthGetState);
         electron_1.ipcMain.on("reading:report", handleReadingReport);

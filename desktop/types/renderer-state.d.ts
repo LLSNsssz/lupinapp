@@ -3,6 +3,7 @@ import type {
   ReadingPositionRecord,
   ShortcutCommand,
   StealthAutoHide,
+  StealthBackdrop,
   StealthDisguiseSkin,
   StealthMode,
   StealthPalette,
@@ -18,6 +19,7 @@ declare global {
   type RendererStealthAutoHide = StealthAutoHide;
   type RendererDisguiseSkin = StealthDisguiseSkin;
   type RendererStealthState = StealthStatePayload;
+  type RendererStealthBackdrop = StealthBackdrop;
   type RendererReadingPosition = ReadingPositionRecord;
 
   type RendererBookmarkRecord = {

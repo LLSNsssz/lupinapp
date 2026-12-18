@@ -42,8 +42,36 @@ export interface StealthPalette {
   dark: boolean;
 }
 
+// Camouflage's rebuilt backdrop: what is probably behind the window, as a picture the size of
+// the window's content area (DIP).
+export interface StealthBackdrop {
+  revision: number;
+  image: string;
+  width: number;
+  height: number;
+}
+
+// The same backdrop for the reader page, as a coarse grid of palettes so each block of text can
+// take the ink that reads on the colour behind it. Origin is the reader view's offset in the window.
+export interface StealthReaderBackdrop {
+  revision: number;
+  // The rebuilt backdrop (PNG data URL, window-sized in DIP); fixed bars paint it so rule lines
+  // and bands continue behind them.
+  image: string;
+  width: number;
+  height: number;
+  originX: number;
+  originY: number;
+  cell: number;
+  cols: number;
+  rows: number;
+  palettes: StealthPalette[];
+  cells: number[];
+}
+
 export interface StealthStatePayload {
   palette: StealthPalette | null;
+  backdrop: StealthBackdrop | null;
   covered: boolean;
   autoFolded: boolean;
 }
